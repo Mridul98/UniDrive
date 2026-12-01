@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="UniDrive">
+  <title>UniDrive</title>
+  <g fill="none" stroke-linecap="round" stroke-width="6">
+    <!-- Three drives (strands) joined into one U -->
+    <path d="M10 8 V34 A22 22 0 0 0 54 34 V8" stroke="#257de0"/>
+    <path d="M19 14 V34 A13 13 0 0 0 45 34 V14" stroke="#00b894"/>
+    <path d="M28 20 V34 A4 4 0 0 0 36 34 V20" stroke="#6a4ce2"/>
+  </g>
+</svg>

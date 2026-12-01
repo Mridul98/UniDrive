@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="ud-token" content="__UNIDRIVE_TOKEN__">
+  <title>UniDrive</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><img class="logo" src="/static/logo.svg" width="26" height="26" alt="">UniDrive</div>
+    <nav class="tabs" role="tablist">
+      <button role="tab" data-view="files" aria-selected="true">Files</button>
+      <button role="tab" data-view="storage" aria-selected="false">Storage</button>
+    </nav>
+    <div class="pool" id="pool" title="Combined space across all connected drives">
+      <div class="pool-text" id="pool-text">Loading…</div>
+      <div class="meter"><div class="meter-fill" id="pool-fill"></div></div>
+    </div>
+  </header>
+
+  <main>
+    <section id="view-files" class="view">
+      <div class="toolbar">
+        <nav class="crumbs" id="crumbs" aria-label="Folder path"></nav>
+        <div class="actions">
+          <button class="btn" id="btn-mkdir">New folder</button>
+          <label class="btn primary" for="file-input">Upload</label>
+          <input type="file" id="file-input" multiple hidden>
+        </div>
+      </div>
+      <div class="dropzone" id="dropzone">
+        <table class="files">
+          <thead><tr>
+            <th class="col-name">Name</th><th class="col-type">Type</th>
+            <th class="col-size num">Size</th><th class="col-where">Stored on</th>
+            <th class="col-mod">Modified</th><th class="col-act"><span class="sr">Actions</span></th>
+          </tr></thead>
+          <tbody id="file-rows"></tbody>
+        </table>
+        <div class="empty" id="empty" hidden>
+          <p><strong>This folder is empty.</strong></p>
+          <p>Drop files here or use <em>Upload</em>. UniDrive picks the drive with room for you.</p>
+        </div>
+        <div class="drop-hint" id="drop-hint">Drop files to upload</div>
+      </div>
+      <ul class="uploads" id="uploads" aria-live="polite"></ul>
+    </section>
+
+    <section id="view-storage" class="view" hidden>
+      <div class="tiles" id="tiles"></div>
+      <div class="grid2">
+        <article class="card">
+          <h2>Space by file type</h2>
+          <p class="sub">Everything stored through UniDrive, across all drives</p>
+          <div id="by-type"></div>
+        </article>
+        <article class="card">
+          <h2>Largest files</h2>
+          <p class="sub">Top 10 by size</p>
+          <table class="mini"><thead><tr><th>File</th><th>Type</th><th class="num">Size</th></tr></thead>
+            <tbody id="largest"></tbody></table>
+        </article>
+      </div>
+      <article class="card">
+        <h2>Drives</h2>
+        <p class="sub">How full each connected account is, and what UniDrive keeps on it</p>
+        <div class="legend" id="drive-legend"></div>
+        <div id="drives"></div>
+      </article>
+    </section>
+  </main>
+
+  <dialog id="dialog">
+    <form method="dialog" id="dialog-form">
+      <h3 id="dialog-title"></h3>
+      <p id="dialog-msg"></p>
+      <input id="dialog-input" autocomplete="off" spellcheck="false">
+      <div class="dialog-actions">
+        <button value="cancel" class="btn" formnovalidate>Cancel</button>
+        <button value="ok" class="btn primary" id="dialog-ok">OK</button>
+      </div>
+    </form>
+  </dialog>
+  <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+  <div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>

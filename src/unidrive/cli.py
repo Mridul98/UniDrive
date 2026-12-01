@@ -1,0 +1,228 @@
+"""Command-line interface: `unidrive --help`."""
+
+from __future__ import annotations
+
+import logging
+import os
+import tempfile
+import webbrowser
+from pathlib import Path
+
+import typer
+
+from .config import load_settings
+from .engine import UnifiedDrive
+from .errors import UniDriveError
+
+app = typer.Typer(help="One drive on top of many Google Drive accounts.", no_args_is_help=True)
+account_app = typer.Typer(help="Connect and manage the drives in the pool.", no_args_is_help=True)
+app.add_typer(account_app, name="account")
+
+
+def _drive() -> UnifiedDrive:
+    return UnifiedDrive(load_settings())
+
+
+def _fmt(n: float | None) -> str:
+    if n is None:
+        return "unlimited"
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if abs(n) < 1024 or unit == "TB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+    return str(n)
+
+
+def _run(fn):
+    try:
+        return fn()
+    except UniDriveError as exc:
+        typer.secho(f"Error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(1)
+    except Exception as exc:
+        # Show Google API / auth failures as one readable line instead of a stack trace.
+        from google.auth.exceptions import GoogleAuthError
+        from googleapiclient.errors import HttpError
+        if isinstance(exc, HttpError):
+            typer.secho(f"Google Drive error ({exc.resp.status}): {exc.reason}",
+                        fg=typer.colors.RED, err=True)
+            raise typer.Exit(1)
+        if isinstance(exc, GoogleAuthError):
+            typer.secho("Google sign-in failed or expired. Re-run "
+                        "`unidrive account add-google` for that account.",
+                        fg=typer.colors.RED, err=True)
+            raise typer.Exit(1)
+        raise
+
+
+# ---------------------------------------------------------------- accounts
+@account_app.command("add-google")
+def add_google():
+    """Sign in to a Google account and add its Drive to the pool (re-run to reconnect)."""
+    acct = _run(lambda: _drive().accounts.add_google())
+    typer.secho(f"Connected {acct.label} (id {acct.id})", fg=typer.colors.GREEN)
+
+
+@account_app.command("add-local")
+def add_local(label: str, capacity_mb: int = typer.Option(100, min=1)):
+    """Add a simulated drive (a local folder with a size limit) for demos."""
+    acct = _run(lambda: _drive().accounts.add_local(label, capacity_mb * 1024 * 1024))
+    typer.secho(f"Added simulated drive {acct.label} ({capacity_mb} MB)", fg=typer.colors.GREEN)
+
+
+@account_app.command("list")
+def list_accounts():
+    """Show connected drives and their free space."""
+    u = _run(lambda: _drive().usage())
+    if not u["drives"]:
+        typer.echo("No drives connected. Run: unidrive account add-google")
+        return
+    for d in u["drives"]:
+        state = "" if d["enabled"] else " [paused]"
+        state += "" if d["status"] == "ok" else f" [{d['status']}]"
+        typer.echo(f"{d['id']}  {d['label']:<36} {d['kind']:<7} "
+                   f"used {_fmt(d['used'])} / {_fmt(d['total'])}, "
+                   f"UniDrive data {_fmt(d['unidrive_bytes'])}{state}")
+
+
+@account_app.command("drain")
+def drain(account: str):
+    """Move every file piece off ACCOUNT onto the other drives (then it can be removed)."""
+    d = _drive()
+    n = _run(lambda: d.drain(account, progress=typer.echo))
+    typer.secho(f"Moved {n} file(s). '{account}' is paused; remove it with "
+                f"`unidrive account remove {account}`.", fg=typer.colors.GREEN)
+
+
+@account_app.command("remove")
+def remove(account: str):
+    """Disconnect a drive (must be drained first)."""
+    _run(lambda: _drive().accounts.remove(account))
+    typer.secho(f"Removed {account}", fg=typer.colors.GREEN)
+
+
+# ---------------------------------------------------------------- files
+@app.command()
+def ls(path: str = typer.Argument("/")):
+    """List a folder."""
+    for e in _run(lambda: _drive().ls(path)):
+        kind = "DIR " if e.is_dir else "    "
+        where = "" if e.is_dir else "  [" + ", ".join(e.locations) + "]"
+        typer.echo(f"{kind}{_fmt(e.size):>10}  {e.name}{where}")
+
+
+@app.command()
+def mkdir(path: str, parents: bool = typer.Option(False, "-p", "--parents")):
+    """Create a folder."""
+    _run(lambda: _drive().mkdir(path, parents=parents))
+
+
+@app.command()
+def put(local: Path = typer.Argument(..., exists=True, dir_okay=False, readable=True),
+        dest: str = typer.Argument(None, help="Destination path (default: /<filename>)"),
+        overwrite: bool = typer.Option(False, "--overwrite")):
+    """Upload a local file."""
+    d = _drive()
+
+    def go():
+        target = dest or "/" + local.name
+        if target.endswith("/"):
+            target += local.name
+        else:
+            try:
+                if d.stat(target).is_dir:
+                    target = target.rstrip("/") + "/" + local.name
+            except UniDriveError:
+                pass
+        with open(local, "rb") as f:
+            return d.put(target, f, os.fstat(f.fileno()).st_size, overwrite=overwrite)
+
+    e = _run(go)
+    typer.secho(f"Uploaded {e.path} ({_fmt(e.size)}) → {', '.join(e.locations) or 'empty'}",
+                fg=typer.colors.GREEN)
+
+
+@app.command()
+def get(path: str, local: Path = typer.Argument(None),
+        overwrite: bool = typer.Option(False, "--overwrite")):
+    """Download a file (checksums are verified)."""
+    d = _drive()
+    entry = _run(lambda: d.stat(path))
+    target = local or Path(entry.name)
+    if target.is_dir():
+        target = target / entry.name
+    if target.exists() and not overwrite:
+        typer.secho(f"Error: {target} exists (use --overwrite)", fg=typer.colors.RED, err=True)
+        raise typer.Exit(1)
+    # Write to a temp file next to the target; only move into place once verified.
+    fd, tmp = tempfile.mkstemp(dir=target.parent or ".", prefix=".unidrive-")
+    try:
+        with os.fdopen(fd, "wb") as out:
+            _run(lambda: d.get(path, out))
+        os.replace(tmp, target)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+    typer.secho(f"Downloaded to {target}", fg=typer.colors.GREEN)
+
+
+@app.command()
+def mv(src: str, dst: str):
+    """Move or rename a file or folder."""
+    _run(lambda: _drive().mv(src, dst))
+
+
+@app.command()
+def rm(path: str, recursive: bool = typer.Option(False, "-r", "--recursive")):
+    """Delete a file or folder (permanently, from every drive)."""
+    n = _run(lambda: _drive().rm(path, recursive=recursive))
+    typer.echo(f"Deleted {n} file(s).")
+
+
+@app.command()
+def usage():
+    """Pooled storage and the breakdown by file type."""
+    u = _run(lambda: _drive().usage())
+    p = u["pool"]
+    typer.secho(f"Pool: {_fmt(p['used'])} used of {_fmt(p['total'])}, {_fmt(p['free'])} free",
+                bold=True)
+    typer.echo(f"UniDrive holds {u['files']} file(s), {_fmt(u['stored_bytes'])}\n")
+    for r in u["by_type"]:
+        typer.echo(f"  {r['category']:<14} {_fmt(r['bytes']):>10}  ({r['files']} files)")
+
+
+# ---------------------------------------------------------------- maintenance
+@app.command()
+def rebuild():
+    """Recover the file list from the drives (e.g. after losing ~/.unidrive)."""
+    r = _run(lambda: _drive().rebuild())
+    typer.echo(f"Recovered {r['recovered']} file(s); {r['incomplete']} incomplete/unreadable.")
+
+
+@app.command()
+def gc():
+    """Retry cleaning up file pieces whose deletion failed earlier."""
+    ok, failed = _run(lambda: _drive().gc())
+    typer.echo(f"Cleaned {ok}; {failed} still pending.")
+
+
+@app.command()
+def serve(port: int = typer.Option(8765, min=1024, max=65535),
+          open_browser: bool = typer.Option(True, "--open/--no-open")):
+    """Start the web app on this computer (http://127.0.0.1:PORT)."""
+    import uvicorn
+
+    from .web.app import create_app
+
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    application = create_app(_drive())
+    url = f"http://127.0.0.1:{port}/"
+    typer.secho(f"UniDrive is running at {url}  (Ctrl+C to stop)", fg=typer.colors.GREEN)
+    if open_browser:
+        webbrowser.open(url)
+    # Loopback only: the app is a single-user local tool.
+    uvicorn.run(application, host="127.0.0.1", port=port, log_level="warning",
+                server_header=False)
+
+
+if __name__ == "__main__":
+    app()

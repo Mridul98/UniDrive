@@ -1,0 +1,45 @@
+"""Domain errors. Messages are safe to show to the user (no secrets, no internals)."""
+
+
+class UniDriveError(Exception):
+    """Base class for expected, user-facing errors."""
+
+
+class InvalidPath(UniDriveError):
+    pass
+
+
+class NotFound(UniDriveError):
+    pass
+
+
+class AlreadyExists(UniDriveError):
+    pass
+
+
+class NotADirectory(UniDriveError):
+    pass
+
+
+class IsADirectory(UniDriveError):
+    pass
+
+
+class DirectoryNotEmpty(UniDriveError):
+    pass
+
+
+class InsufficientSpace(UniDriveError):
+    pass
+
+
+class IntegrityError(UniDriveError):
+    """Downloaded bytes did not match the stored checksum."""
+
+
+class NoAccounts(UniDriveError):
+    pass
+
+
+class ConfigError(UniDriveError):
+    pass
