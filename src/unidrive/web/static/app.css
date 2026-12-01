@@ -305,3 +305,27 @@ dialog input:focus { outline: 2px solid var(--accent); border-color: transparent
   .acct { grid-template-columns: 40px 1fr; }
   .acct-actions { grid-row: auto; grid-column: 1 / -1; flex-wrap: wrap; }
 }
+
+/* ---- hosted: sign-in, user, members ---- */
+.me { display: flex; align-items: center; gap: 10px; }
+.me-email { font-size: 12px; color: var(--ink-2); max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.login-page { display: grid; place-items: center; min-height: 100vh; }
+.login { text-align: center; max-width: 380px; padding: 32px 16px; }
+.login img { display: block; margin: 0 auto 8px; }
+.login h1 { font-size: 24px; margin: 0 0 4px; }
+.login .muted { color: var(--ink-2); margin: 0 0 20px; }
+.login-msg { color: var(--danger); min-height: 1.4em; }
+.login .btn { text-decoration: none; padding: 10px 20px; }
+.invite { display: flex; gap: 8px; margin-bottom: 14px; max-width: 480px; }
+.invite input {
+  flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid var(--ring); border-radius: 8px;
+  background: var(--surface);
+}
+.member { grid-template-columns: 40px 1fr auto; }
+.owner { font-size: 12px; color: var(--ink-2); font-weight: 400; }
+@media (max-width: 720px) {
+  .topbar { flex-wrap: wrap; gap: 10px 16px; padding: 10px 16px; }
+  .pool { width: 100%; order: 5; }
+  .pool-text { text-align: left; }
+  .me-email { display: none; }
+}

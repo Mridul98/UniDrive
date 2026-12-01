@@ -16,10 +16,15 @@
       <button role="tab" data-view="files" aria-selected="true">Files</button>
       <button role="tab" data-view="storage" aria-selected="false">Storage</button>
       <button role="tab" data-view="accounts" aria-selected="false">Accounts</button>
+      <button role="tab" data-view="members" aria-selected="false" id="tab-members" hidden>Members</button>
     </nav>
     <div class="pool" id="pool" title="Combined space across all connected drives">
       <div class="pool-text" id="pool-text">Loading…</div>
       <div class="meter"><div class="meter-fill" id="pool-fill"></div></div>
+    </div>
+    <div class="me" id="me" hidden>
+      <span class="me-email" id="me-email"></span>
+      <button class="btn" id="btn-signout">Sign out</button>
     </div>
   </header>
 
@@ -111,8 +116,24 @@
           <span id="job-text"></span>
         </div>
         <div class="accounts" id="accounts"></div>
-        <p class="hint">Tip: when you connect another account, choose <b>Use another account</b> on Google's page. Each account must be listed as a <b>Test user</b> in your Google Cloud project.</p>
+        <p class="hint" id="accounts-hint">Tip: when you connect another account, choose <b>Use another account</b> on Google's page. Each account must be listed as a <b>Test user</b> in your Google Cloud project.</p>
       </div>
+    </section>
+
+    <section id="view-members" class="view" hidden>
+      <div class="toolbar">
+        <div>
+          <h2 class="h">Members</h2>
+          <p class="sub">People who can sign in, see and edit the shared files, and add their own Google storage to the pool.</p>
+        </div>
+      </div>
+      <form class="invite" id="invite-form" hidden>
+        <label class="sr" for="invite-email">Email address to invite</label>
+        <input id="invite-email" type="email" placeholder="name@gmail.com" autocomplete="off" spellcheck="false" maxlength="254" required>
+        <button class="btn primary" type="submit">Invite</button>
+      </form>
+      <div class="accounts" id="members"></div>
+      <p class="hint">Invited people sign in with that Google account. Removing a member signs them out and disconnects the Google accounts they added; their files stay in those accounts.</p>
     </section>
   </main>
 

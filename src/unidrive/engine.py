@@ -23,7 +23,7 @@ from collections import defaultdict
 from dataclasses import asdict, dataclass, field
 from typing import BinaryIO
 
-from . import paths
+from . import crypto, paths, secrets
 from .accounts import AccountRegistry
 from .catalog import ROOT_ID, Catalog, Chunk, Node
 from .categories import category_for, mime_for
@@ -242,7 +242,7 @@ class UnifiedDrive:
         """Upload each planned slice of `src`. On failure, removes what was uploaded."""
         whole = hashlib.sha256()
         uploaded: list[Chunk] = []
-        description = json.dumps({"path": logical_path, "size": size})
+        master = secrets.master_key()
         try:
             for idx, (aid, off, length) in enumerate(plan):
                 piece = hashlib.sha256()
@@ -251,15 +251,37 @@ class UnifiedDrive:
                     piece.update(buf)
                     whole.update(buf)
                 sha = piece.hexdigest()
-                sl.seek(0)
+                # Pieces and their recovery metadata are encrypted: the account holding
+                # them may belong to another member of the pool.
                 props = {"ud_node": node_id, "ud_copy": str(copy), "ud_off": str(off),
-                         "ud_len": str(length), "ud_sha": sha}
-                rid = self.accounts.backend(aid).upload(sl, length, props, description)
-                uploaded.append(Chunk(node_id, idx, aid, rid, off, length, sha, copy))
+                         "ud_len": str(length), "ud_enc": "1"}
+                description = self._piece_description(master, logical_path, size, sha)
+                reader = crypto.EncryptingReader(sl, length, master)
+                rid = self.accounts.backend(aid).upload(reader, reader.size, props, description)
+                uploaded.append(Chunk(node_id, idx, aid, rid, off, length, sha, copy, 1))
         except BaseException:
             self._delete_remote(uploaded)
             raise
         return uploaded, whole.hexdigest()
+
+    @staticmethod
+    def _piece_description(master: bytes, logical_path: str, size: int, sha: str) -> str:
+        return crypto.encrypt_text(master, json.dumps(
+            {"path": logical_path, "size": size, "sha": sha}))
+
+    @staticmethod
+    def _piece_meta(master: bytes, aid: str, obj) -> dict | None:
+        """Decode a remote piece's recovery metadata (encrypted or legacy plain)."""
+        try:
+            desc = json.loads(crypto.decrypt_text(master, obj.description))
+            props = obj.properties
+            return {"path": str(desc["path"]), "size": int(desc["size"]),
+                    "copy": props.get("ud_copy", "0"), "off": int(props["ud_off"]),
+                    "len": int(props["ud_len"]), "sha": str(desc.get("sha") or props["ud_sha"]),
+                    "enc": 1 if props.get("ud_enc") == "1" else 0,
+                    "aid": aid, "rid": obj.remote_id}
+        except (ValueError, KeyError, TypeError, UniDriveError):
+            return None
 
     # ------------------------------------------------------------------- reads
     def ls(self, path: str = "/") -> list[Entry]:
@@ -315,9 +337,15 @@ class UnifiedDrive:
     def _download_copy(self, chunks: list[Chunk], out: BinaryIO, logical: str,
                        size: int) -> None:
         total = 0
+        master = secrets.master_key() if any(c.enc for c in chunks) else b""
         for c in chunks:
             w = _HashingWriter(out)
-            self.accounts.backend(c.account_id).download(c.remote_id, w)
+            if c.enc:
+                dw = crypto.DecryptingWriter(w, master)
+                self.accounts.backend(c.account_id).download(c.remote_id, dw)
+                dw.finish()
+            else:
+                self.accounts.backend(c.account_id).download(c.remote_id, w)
             if w.count != c.size or w.sha.hexdigest() != c.sha256:
                 raise IntegrityError(f"A piece of '{logical}' is corrupted on one drive.")
             total += w.count
@@ -519,10 +547,14 @@ class UnifiedDrive:
                 (new_parent.id, new_name, time.time(), mime_for(new_name),
                  category_for(new_name), node.id))
             moved = []
+            master = secrets.master_key()
             for nid in self.catalog.subtree_ids(db, node.id):
-                desc = json.dumps({"path": paths.join(self.catalog.path_of(db, nid)),
-                                   "size": self.catalog.get(db, nid).size})
-                moved += [(c, desc) for c in self.catalog.chunks_for(db, nid)]
+                new_path = paths.join(self.catalog.path_of(db, nid))
+                size = self.catalog.get(db, nid).size
+                for c in self.catalog.chunks_for(db, nid):
+                    desc = (self._piece_description(master, new_path, size, c.sha256) if c.enc
+                            else json.dumps({"path": new_path, "size": size}))
+                    moved.append((c, desc))
         # Best effort: keep remote recovery metadata in sync with the new path.
         for c, desc in moved:
             try:
@@ -557,6 +589,7 @@ class UnifiedDrive:
         drives = []
         for a in self.accounts.list():
             info = {"id": a.id, "label": a.label, "kind": a.kind, "enabled": a.enabled,
+                    "owner": a.owner,
                     "status": "ok", "message": "", "total": None, "used": None, "free": None}
             try:
                 q = self.accounts.backend(a.id).quota()
@@ -758,28 +791,27 @@ class UnifiedDrive:
                            " node_id = ?", (acct.kind, acct.external_id, nid))
         return {"restored": restored, "incomplete": incomplete}
 
-    def _scan_remote(self, only=None) -> dict[str, list[tuple[str, object]]]:
+    def _scan_remote(self, only=None) -> dict[str, list[dict]]:
         """Group every UniDrive piece on the connected drives by file (node) id."""
-        groups: dict[str, list[tuple[str, object]]] = defaultdict(list)
+        master = secrets.master_key()
+        groups: dict[str, list[dict]] = defaultdict(list)
         for a in self.accounts.list():
             for obj in self.accounts.backend(a.id).list_objects():
                 nid = obj.properties.get("ud_node", "")
                 if len(nid) == 32 and all(ch in "0123456789abcdef" for ch in nid) and (
                         only is None or nid in only):
-                    groups[nid].append((a.id, obj))
+                    meta = self._piece_meta(master, a.id, obj)
+                    if meta is not None:
+                        groups[nid].append(meta)
         return groups
 
     @staticmethod
-    def _complete_copies(items, size: int) -> list[list[tuple]]:
+    def _complete_copies(items: list[dict], size: int) -> list[list[tuple]]:
         """Return the copies whose pieces exactly cover bytes 0..size, ordered by offset."""
         by_copy: dict[str, list] = defaultdict(list)
-        for aid, o in items:
-            try:
-                by_copy[o.properties.get("ud_copy", "0")].append(
-                    (int(o.properties["ud_off"]), int(o.properties["ud_len"]),
-                     o.properties["ud_sha"], aid, o.remote_id))
-            except (ValueError, KeyError, TypeError):
-                continue
+        for m in items:
+            by_copy[m["copy"]].append((m["off"], m["len"], m["sha"], m["aid"], m["rid"],
+                                       m["enc"]))
         complete = []
         for pieces in by_copy.values():
             pieces.sort()
@@ -794,9 +826,9 @@ class UnifiedDrive:
 
     def _insert_copies(self, db, nid: str, copies: list[list[tuple]], first_copy: int) -> None:
         for k, pieces in enumerate(copies):
-            for i, (off, ln, sha, aid, rid) in enumerate(pieces):
+            for i, (off, ln, sha, aid, rid, enc) in enumerate(pieces):
                 self.catalog.insert_chunk(db, Chunk(nid, i, aid, rid, off, ln, sha,
-                                                    first_copy + k))
+                                                    first_copy + k, enc))
 
     def _recreate(self, db, nid: str, parts: list[str], size: int,
                   copies: list[list[tuple]]) -> None:
@@ -832,10 +864,9 @@ class UnifiedDrive:
             if nid in known:
                 continue
             try:
-                desc = json.loads(items[0][1].description)
-                parts = paths.split(str(desc["path"]))
-                size = int(desc["size"])
-            except (ValueError, KeyError, TypeError, UniDriveError):
+                parts = paths.split(items[0]["path"])
+                size = items[0]["size"]
+            except UniDriveError:
                 incomplete += 1
                 continue
             complete = self._complete_copies(items, size)

@@ -45,12 +45,16 @@ _ALLOWED_CLIENT_KEYS = {"client_id", "client_secret", "project_id", "auth_uri", 
 MAX_CLIENT_FILE_BYTES = 16 * 1024
 
 
-def validate_client_config(raw: bytes) -> dict:
+def validate_client_config(raw: bytes, kind: str = "installed") -> dict:
     """Validate a downloaded OAuth client file and return a sanitized copy.
 
-    The endpoints are pinned to Google's: the sign-in code is sent to `token_uri`,
-    so a tampered file must not be able to redirect it anywhere else.
+    `kind` is "installed" (Desktop app, used on your own computer) or "web" (Web
+    application, used when UniDrive runs on a server). The endpoints are pinned to
+    Google's: the sign-in code is sent to `token_uri`, so a tampered file must not be
+    able to redirect it anywhere else.
     """
+    if kind == "web":
+        return _validate_web_client(raw)
     bad = ConfigError("That file isn't a Google OAuth client file. In Google Cloud, create an "
                       "OAuth client ID of type 'Desktop app' and download its JSON.")
     if len(raw) > MAX_CLIENT_FILE_BYTES:
@@ -76,6 +80,79 @@ def validate_client_config(raw: bytes) -> dict:
     clean = {k: v for k, v in c.items() if k in _ALLOWED_CLIENT_KEYS}
     clean.update(auth_uri=_AUTH_URI, token_uri=_TOKEN_URI, redirect_uris=["http://localhost"])
     return {"installed": clean}
+
+
+def _validate_web_client(raw: bytes) -> dict:
+    bad = ConfigError("The server's Google client file is invalid. Create an OAuth client ID "
+                      "of type 'Web application' and download its JSON.")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise bad from None
+    c = data.get("web") if isinstance(data, dict) else None
+    if len(raw) > MAX_CLIENT_FILE_BYTES or not isinstance(c, dict) or set(data) != {"web"}:
+        raise bad
+    cid, secret = c.get("client_id"), c.get("client_secret")
+    if not (isinstance(cid, str) and _CLIENT_ID_RE.fullmatch(cid)
+            and isinstance(secret, str) and 10 <= len(secret) <= 200):
+        raise bad
+    if c.get("auth_uri", _AUTH_URI) != _AUTH_URI or c.get("token_uri", _TOKEN_URI) != _TOKEN_URI:
+        raise ConfigError("The client file points at non-Google sign-in servers; refusing it.")
+    clean = {k: v for k, v in c.items() if k in _ALLOWED_CLIENT_KEYS - {"redirect_uris"}}
+    clean.update(auth_uri=_AUTH_URI, token_uri=_TOKEN_URI)
+    return {"web": clean}
+
+
+LOGIN_SCOPES = ["openid", "https://www.googleapis.com/auth/userinfo.email"]
+
+
+class GoogleWebOAuth:
+    """Server-side Google sign-in (authorization code + PKCE, redirect back to us).
+
+    Used for two things: members signing in to UniDrive (identity only), and members
+    connecting a Google Drive account to the pool (drive.file, offline access).
+    """
+
+    def __init__(self, client_config: dict, redirect_uri: str):
+        self.config = client_config
+        self.client_id = client_config["web"]["client_id"]
+        self.redirect_uri = redirect_uri
+
+    @staticmethod
+    def new_verifier() -> str:
+        import secrets as _s
+        return _s.token_urlsafe(64)  # 86 chars, within PKCE's 43-128
+
+    def _flow(self, purpose: str, verifier: str, state: str | None = None):
+        from google_auth_oauthlib.flow import Flow
+        scopes = LOGIN_SCOPES if purpose == "login" else SCOPES
+        return Flow.from_client_config(self.config, scopes=scopes, redirect_uri=self.redirect_uri,
+                                       state=state, code_verifier=verifier,
+                                       autogenerate_code_verifier=False)
+
+    def auth_url(self, purpose: str, state: str, verifier: str,
+                 login_hint: str | None = None) -> str:
+        extra = {"login_hint": login_hint} if login_hint else {}
+        if purpose == "login":
+            extra.update(access_type="online", prompt="select_account")
+        else:
+            # prompt=consent guarantees a refresh token for the drive account.
+            extra.update(access_type="offline", prompt="consent select_account")
+        url, _ = self._flow(purpose, verifier).authorization_url(state=state, **extra)
+        return url
+
+    def exchange(self, purpose: str, code: str, verifier: str) -> Credentials:
+        flow = self._flow(purpose, verifier)
+        flow.fetch_token(code=code)
+        return flow.credentials
+
+    def verified_email(self, creds: Credentials) -> str:
+        """The Google-verified email of the person who just signed in."""
+        from google.oauth2 import id_token
+        info = id_token.verify_oauth2_token(creds.id_token, Request(), audience=self.client_id)
+        if not info.get("email_verified") or not info.get("email"):
+            raise ConfigError("Google didn't return a verified email address.")
+        return str(info["email"])
 
 
 def load_client_config(client_secret_path: Path) -> dict:

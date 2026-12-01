@@ -76,7 +76,8 @@ def test_overwrite(drive):
         put_bytes(drive, "/f.txt", b"two")
     put_bytes(drive, "/f.txt", b"two", overwrite=True)
     assert get_bytes(drive, "/f.txt") == b"two"
-    assert drive.usage()["pool"]["used"] == 3
+    from unidrive.crypto import ciphertext_size
+    assert drive.usage()["pool"]["used"] == ciphertext_size(3)  # old piece removed
 
 
 @pytest.mark.parametrize("bad", ["/../etc", "/a/./b", "/x\x00y", "/" + "n" * 300, "/a\\b"])

@@ -9,6 +9,8 @@ const CATEGORIES = ["Images", "Videos", "Audio", "Documents", "Spreadsheets",
 const catVar = (c) => `var(--c-${(CATEGORIES.includes(c) ? c : "Other").toLowerCase()})`;
 
 let cwd = "/";
+// Who is signed in. Local mode: the single owner, with every permission.
+let ME = { mode: "local", email: null, role: "admin" };
 let accountCount = null; // unknown until the first usage load
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -45,6 +47,7 @@ async function api(method, url, body) {
     opts.body = JSON.stringify(body);
   }
   const res = await fetch(url, opts);
+  if (res.status === 401 && ME.mode === "hosted") { location.assign("/"); throw new Error("Signed out"); }
   if (!res.ok) throw await apiError(res);
   return res.json();
 }
@@ -105,7 +108,7 @@ function bindTip(node, title, detail) {
 }
 
 // ------------------------------------------------------------------ tabs
-const VIEWS = ["files", "storage", "accounts"];
+const VIEWS = ["files", "storage", "accounts", "members"];
 function showView(view) {
   document.querySelectorAll(".tabs button").forEach((x) =>
     x.setAttribute("aria-selected", String(x.dataset.view === view)));
@@ -113,6 +116,7 @@ function showView(view) {
   history.replaceState(null, "", view === "files" ? "#" : "#" + view);
   if (view === "storage") loadUsage(true);
   else if (view === "accounts") loadAccounts();
+  else if (view === "members") loadMembers();
   else loadFiles();
 }
 document.querySelectorAll(".tabs button").forEach((b) =>
@@ -565,7 +569,19 @@ async function runJob(start, labels) {
   }
 }
 
-function connect(accountId = null) {
+// Only ever navigate to Google's own sign-in page.
+const GOOGLE_AUTH = "https://accounts.google.com/";
+
+async function connect(accountId = null) {
+  if (ME.mode === "hosted") {
+    // Hosted: this tab goes to Google and comes back here when done.
+    try {
+      const r = await api("POST", "/api/accounts/google", { account_id: accountId });
+      if (typeof r.redirect !== "string" || !r.redirect.startsWith(GOOGLE_AUTH)) throw new Error("Unexpected sign-in address.");
+      location.assign(r.redirect);
+    } catch (err) { toast(err.message, true); }
+    return;
+  }
   return runJob(
     () => api("POST", "/api/accounts/google", { account_id: accountId }),
     { running: "A Google sign-in tab has opened. Choose the account and approve access there…",
@@ -627,6 +643,7 @@ async function loadAccounts() {
   let data;
   try { data = await api("GET", "/api/accounts"); } catch (err) { toast(err.message, true); return; }
   $("setup").hidden = data.client_configured;
+  $("accounts-hint").hidden = ME.mode === "hosted";
   $("accounts-panel").hidden = !data.client_configured && data.accounts.length === 0;
   const n = data.accounts.length, p = data.pool;
   $("accounts-sub").textContent = n === 0 ? "No accounts yet. Connect one to start using UniDrive."
@@ -634,13 +651,15 @@ async function loadAccounts() {
 
   $("accounts").replaceChildren(...data.accounts.map((a) => {
     const actions = el("div", { class: "acct-actions" });
-    if (a.kind === "gdrive" && a.status !== "ok") {
+    if (!a.can_manage) {
+      // Someone else's account: visible (it's part of the pool) but not changeable.
+    } else if (a.kind === "gdrive" && a.status !== "ok") {
       actions.append(el("button", { class: "btn primary", text: "Reconnect", onclick: () => connect(a.id) }));
     } else if (a.kind === "gdrive") {
       actions.append(el("button", { class: "btn", text: "Reconnect", title: "Sign in again",
         onclick: () => connect(a.id) }));
     }
-    actions.append(
+    if (a.can_manage) actions.append(
       el("button", { class: "btn", text: a.enabled ? "Pause" : "Resume",
         title: a.enabled ? "Stop putting new files on this account" : "Use this account again",
         onclick: () => setPaused(a, a.enabled) }),
@@ -660,15 +679,97 @@ async function loadAccounts() {
       el("div", { class: "avatar", text: (a.label[0] || "?").toUpperCase(), "aria-hidden": "true" }),
       el("div", { class: "acct-title" }, el("span", { class: "email", text: a.label, title: a.label }),
         el("span", { class: "badge", text: a.kind === "gdrive" ? "Google Drive" : "Simulated" }),
-        statusOf(a)),
+        statusOf(a),
+        ME.mode === "hosted" && a.owner
+          ? el("span", { class: "owner", text: a.owner === ME.email ? "added by you" : `added by ${a.owner}` })
+          : null),
       actions,
       el("div", { class: "acct-meta", text: `${meta} · ${files}` }),
       meter);
   }));
 }
 
+// ------------------------------------------------------------------ members (hosted)
+async function loadMembers() {
+  let data;
+  try { data = await api("GET", "/api/members"); } catch (err) { toast(err.message, true); return; }
+  const admin = ME.role === "admin";
+  $("invite-form").hidden = !admin;
+  $("members").replaceChildren(...data.members.map((m) => {
+    const actions = el("div", { class: "acct-actions" });
+    if (admin && m.email !== ME.email && m.role !== "admin") {
+      actions.append(el("button", { class: "btn danger", text: "Remove", onclick: () => removeMember(m) }));
+    }
+    return el("div", { class: "acct member" },
+      el("div", { class: "avatar", text: (m.email[0] || "?").toUpperCase(), "aria-hidden": "true" }),
+      el("div", { class: "acct-title" }, el("span", { class: "email", text: m.email, title: m.email }),
+        el("span", { class: "badge", text: m.role === "admin" ? "Admin" : "Member" }),
+        m.email === ME.email ? el("span", { class: "owner", text: "you" }) : null),
+      actions,
+      el("div", { class: "acct-meta", text: m.invited_by ? `Invited by ${m.invited_by}` : "Set up by the server" }));
+  }));
+}
+
+$("invite-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const input = $("invite-email");
+  try {
+    const r = await api("POST", "/api/members", { email: input.value });
+    input.value = "";
+    toast(`Invited ${r.email}. They can now sign in with that Google account.`);
+  } catch (err) { toast(err.message, true); }
+  loadMembers();
+});
+
+async function removeMember(m) {
+  let drives = [];
+  try { drives = (await api("GET", "/api/accounts")).accounts.filter((a) => a.owner === m.email); } catch (_) { /* best effort */ }
+  const onlyThere = drives.reduce((s, a) => s + (a.only_here || 0), 0);
+  let message = `${m.email} will be signed out and can't sign in again unless re-invited.`;
+  if (drives.length) {
+    message += ` The ${drives.length} Google account(s) they added will be disconnected; nothing is deleted from them.`;
+    if (onlyThere) message += ` ${onlyThere} file(s) stored only there will leave UniDrive.`;
+  }
+  if (!(await ask({ title: `Remove ${m.email}?`, message, ok: "Remove", danger: true }))) return;
+  try {
+    await api("POST", "/api/members/remove", { email: m.email });
+    toast(`Removed ${m.email}`);
+  } catch (err) { toast(err.message, true); }
+  loadMembers(); loadUsage();
+}
+
+$("btn-signout").addEventListener("click", async () => {
+  try { await api("POST", "/api/logout"); } catch (_) { /* signing out anyway */ }
+  location.assign("/?m=signed_out");
+});
+
+// Messages passed back after returning from Google (fixed texts only).
+function showReturnMessage() {
+  const q = new URLSearchParams(location.search);
+  const m = q.get("m");
+  if (!m) return;
+  const n = parseInt(q.get("n") || "0", 10) || 0;
+  const texts = {
+    connected: "Google account connected" + (n > 0 ? ` · restored ${n} file(s)` : ""),
+    cancelled: "Connecting was cancelled.",
+    failed: "Connecting that Google account didn't work. Please try again.",
+    expired: "That sign-in took too long. Please try again.",
+  };
+  if (texts[m]) toast(texts[m], m !== "connected");
+  history.replaceState(null, "", location.pathname + location.hash);
+}
+
 // ------------------------------------------------------------------ boot
-const startView = location.hash.slice(1);
-if (VIEWS.includes(startView) && startView !== "files") showView(startView);
-else loadFiles();
-loadUsage();
+(async () => {
+  try { ME = await api("GET", "/api/me"); } catch (_) { /* keep local defaults */ }
+  if (ME.mode === "hosted") {
+    $("me").hidden = false;
+    $("me-email").textContent = ME.email;
+    $("tab-members").hidden = false;
+  }
+  showReturnMessage();
+  const startView = location.hash.slice(1);
+  if (VIEWS.includes(startView) && startView !== "files" && (startView !== "members" || ME.mode === "hosted")) showView(startView);
+  else loadFiles();
+  loadUsage();
+})();

@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS accounts (
     settings    TEXT NOT NULL DEFAULT '{}', -- JSON, non-secret
     enabled     INTEGER NOT NULL DEFAULT 1,
     created_at  REAL NOT NULL,
+    owner       TEXT,                       -- member who connected it (hosted mode)
     UNIQUE (kind, external_id)
 );
 
@@ -53,6 +54,7 @@ CREATE TABLE IF NOT EXISTS chunks (
     offset      INTEGER NOT NULL,
     size        INTEGER NOT NULL,
     sha256      TEXT NOT NULL,
+    enc         INTEGER NOT NULL DEFAULT 0, -- 1 = stored encrypted (crypto.py)
     PRIMARY KEY (node_id, copy, idx)
 );
 CREATE INDEX IF NOT EXISTS chunks_account ON chunks(account_id);
@@ -108,6 +110,7 @@ class Chunk:
     size: int
     sha256: str
     copy: int = 0
+    enc: int = 0
 
 
 class Catalog:
@@ -126,6 +129,16 @@ class Catalog:
             os.chmod(path, 0o600)
 
     def _migrate(self) -> None:
+        self._migrate_copies()
+        # Simple additive columns.
+        with self.connect() as db:
+            for table, col, ddl in (("chunks", "enc", "enc INTEGER NOT NULL DEFAULT 0"),
+                                    ("accounts", "owner", "owner TEXT")):
+                cols = [r["name"] for r in db.execute(f"PRAGMA table_info({table})")]
+                if cols and col not in cols:
+                    db.execute(f"ALTER TABLE {table} ADD COLUMN {ddl}")
+
+    def _migrate_copies(self) -> None:
         """Upgrade catalogs created before files could have multiple copies."""
         with self.connect() as db:
             cols = [r["name"] for r in db.execute("PRAGMA table_info(chunks)")]
@@ -225,9 +238,10 @@ class Catalog:
 
     def insert_chunk(self, db: sqlite3.Connection, c: Chunk) -> None:
         db.execute(
-            "INSERT INTO chunks (node_id, copy, idx, account_id, remote_id, offset, size, sha256)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (c.node_id, c.copy, c.idx, c.account_id, c.remote_id, c.offset, c.size, c.sha256))
+            "INSERT INTO chunks (node_id, copy, idx, account_id, remote_id, offset, size, sha256,"
+            " enc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (c.node_id, c.copy, c.idx, c.account_id, c.remote_id, c.offset, c.size, c.sha256,
+             c.enc))
 
     # ---- orphans -----------------------------------------------------------
     def queue_orphan(self, account_id: str, remote_id: str) -> None:

@@ -235,21 +235,54 @@ def gc():
 
 @app.command()
 def serve(port: int = typer.Option(8765, min=1024, max=65535),
-          open_browser: bool = typer.Option(True, "--open/--no-open")):
-    """Start the web app on this computer (http://127.0.0.1:PORT)."""
+          open_browser: bool = typer.Option(True, "--open/--no-open"),
+          hosted: bool = typer.Option(False, "--hosted", help=(
+              "Run as a shared server that people sign in to with Google. Configured with "
+              "UNIDRIVE_PUBLIC_URL, UNIDRIVE_ADMIN_EMAILS, UNIDRIVE_GOOGLE_CLIENT_FILE and "
+              "UNIDRIVE_MASTER_KEY; listens on 0.0.0.0:$PORT behind the platform's HTTPS."))):
+    """Start the web app (this computer only, unless --hosted)."""
     import uvicorn
 
-    from .web.app import create_app
+    from .web.app import build_hosted, create_app
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
-    application = create_app(_drive())
-    url = f"http://127.0.0.1:{port}/"
-    typer.secho(f"UniDrive is running at {url}  (Ctrl+C to stop)", fg=typer.colors.GREEN)
-    if open_browser:
-        webbrowser.open(url)
-    # Loopback only: the app is a single-user local tool.
-    uvicorn.run(application, host="127.0.0.1", port=port, log_level="warning",
-                server_header=False)
+    drive = _drive()
+    if not hosted:
+        application = create_app(drive)
+        url = f"http://127.0.0.1:{port}/"
+        typer.secho(f"UniDrive is running at {url}  (Ctrl+C to stop)", fg=typer.colors.GREEN)
+        if open_browser:
+            webbrowser.open(url)
+        # Loopback only: local mode is a single-user tool.
+        uvicorn.run(application, host="127.0.0.1", port=port, log_level="warning",
+                    server_header=False)
+        return
+
+    from . import secrets as keys
+    from .config import load_hosted
+    if not os.environ.get(keys.ENV_VAR):
+        typer.secho(f"Error: set {keys.ENV_VAR} (create one with `unidrive generate-key`).",
+                    fg=typer.colors.RED, err=True)
+        raise typer.Exit(1)
+    config = _run(lambda: load_hosted(drive.settings))
+    application = create_app(drive, hosted=_run(lambda: build_hosted(drive, config)))
+    listen = int(os.environ.get("PORT", "8080"))
+    typer.secho(f"UniDrive (hosted) for {config.public_url} listening on port {listen}",
+                fg=typer.colors.GREEN)
+    # TLS is terminated by the hosting platform's proxy; trust its forwarded headers
+    # (only the platform can reach this port).
+    uvicorn.run(application, host="0.0.0.0", port=listen, log_level="info",
+                server_header=False, proxy_headers=True,
+                forwarded_allow_ips=os.environ.get("FORWARDED_ALLOW_IPS", "127.0.0.1"))
+
+
+@app.command("generate-key")
+def generate_key():
+    """Print a new master key for a hosted server (store it in a secret manager)."""
+    from . import secrets as keys
+    typer.echo(keys.generate_key())
+    typer.secho("Keep this secret and backed up: without it, stored files can't be read.",
+                fg=typer.colors.YELLOW, err=True)
 
 
 if __name__ == "__main__":

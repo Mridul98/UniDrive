@@ -1,0 +1,13 @@
+.git
+.venv
+**/__pycache__
+.pytest_cache
+tests
+scripts
+docs
+assets
+client_secret*.json
+credentials*.json
+token*.json
+*.db
+.env*
