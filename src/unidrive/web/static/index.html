@@ -15,6 +15,7 @@
     <nav class="tabs" role="tablist">
       <button role="tab" data-view="files" aria-selected="true">Files</button>
       <button role="tab" data-view="storage" aria-selected="false">Storage</button>
+      <button role="tab" data-view="accounts" aria-selected="false">Accounts</button>
     </nav>
     <div class="pool" id="pool" title="Combined space across all connected drives">
       <div class="pool-text" id="pool-text">Loading…</div>
@@ -27,6 +28,9 @@
       <div class="toolbar">
         <nav class="crumbs" id="crumbs" aria-label="Folder path"></nav>
         <div class="actions">
+          <button class="btn" id="btn-saveto" title="Choose where new uploads are stored">
+            <span class="muted">Save to:</span> <span id="saveto-label">Automatic</span> ▾
+          </button>
           <button class="btn" id="btn-mkdir">New folder</button>
           <label class="btn primary" for="file-input">Upload</label>
           <input type="file" id="file-input" multiple hidden>
@@ -44,6 +48,11 @@
         <div class="empty" id="empty" hidden>
           <p><strong>This folder is empty.</strong></p>
           <p>Drop files here or use <em>Upload</em>. UniDrive picks the drive with room for you.</p>
+        </div>
+        <div class="empty" id="no-accounts" hidden>
+          <p><strong>Connect your first Google account to get started.</strong></p>
+          <p>UniDrive combines the free space of all your Google accounts into this one drive.</p>
+          <p><button class="btn primary" id="btn-goto-accounts">Connect Google account</button></p>
         </div>
         <div class="drop-hint" id="drop-hint">Drop files to upload</div>
       </div>
@@ -72,6 +81,39 @@
         <div id="drives"></div>
       </article>
     </section>
+    <section id="view-accounts" class="view" hidden>
+      <article class="card setup" id="setup" hidden>
+        <h2>Set up Google sign-in (one time)</h2>
+        <p class="sub">UniDrive needs an OAuth client from your own Google Cloud project. This takes about 10 minutes.</p>
+        <ol class="steps">
+          <li>Open the <a href="https://console.cloud.google.com/" target="_blank" rel="noopener noreferrer">Google Cloud console</a> and create a project.</li>
+          <li><b>APIs &amp; Services → Library</b>: search <b>Google Drive API</b> and click <b>Enable</b>.</li>
+          <li><b>OAuth consent screen</b>: audience <b>External</b>, add the scope <code>…/auth/drive.file</code>, and add every Gmail address you'll connect under <b>Test users</b>.</li>
+          <li><b>Credentials → Create credentials → OAuth client ID</b>, type <b>Desktop app</b>. Download the JSON file.</li>
+          <li>Upload that file here:</li>
+        </ol>
+        <label class="btn primary" for="client-input">Upload client file (.json)</label>
+        <input type="file" id="client-input" accept=".json,application/json" hidden>
+      </article>
+
+      <div id="accounts-panel" hidden>
+        <div class="toolbar">
+          <div>
+            <h2 class="h">Connected accounts</h2>
+            <p class="sub" id="accounts-sub"></p>
+          </div>
+          <div class="actions">
+            <button class="btn primary" id="btn-connect">Connect Google account</button>
+          </div>
+        </div>
+        <div class="job" id="job" hidden>
+          <span class="spinner" aria-hidden="true"></span>
+          <span id="job-text"></span>
+        </div>
+        <div class="accounts" id="accounts"></div>
+        <p class="hint">Tip: when you connect another account, choose <b>Use another account</b> on Google's page. Each account must be listed as a <b>Test user</b> in your Google Cloud project.</p>
+      </div>
+    </section>
   </main>
 
   <dialog id="dialog">
@@ -82,6 +124,26 @@
       <div class="dialog-actions">
         <button value="cancel" class="btn" formnovalidate>Cancel</button>
         <button value="ok" class="btn primary" id="dialog-ok">OK</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="place-dialog">
+    <form method="dialog">
+      <h3 id="place-title"></h3>
+      <p id="place-msg"></p>
+      <label class="place-opt" id="place-auto-row">
+        <input type="radio" name="place-mode" value="auto" id="place-auto">
+        <span><b>Automatic</b><br><span class="muted">The account with the most free space. Very large files are split across accounts.</span></span>
+      </label>
+      <label class="place-opt" id="place-pick-row">
+        <input type="radio" name="place-mode" value="pick" id="place-pick">
+        <span><b>Choose accounts</b><br><span class="muted">A full copy is kept on every account you tick. More copies = safer, but uses more space.</span></span>
+      </label>
+      <div class="place-list" id="place-list"></div>
+      <p class="place-note" id="place-note"></p>
+      <div class="dialog-actions">
+        <button value="cancel" class="btn" formnovalidate>Cancel</button>
+        <button value="ok" class="btn primary" id="place-ok">Save</button>
       </div>
     </form>
   </dialog>

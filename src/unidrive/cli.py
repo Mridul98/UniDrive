@@ -40,27 +40,34 @@ def _run(fn):
         typer.secho(f"Error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(1)
     except Exception as exc:
-        # Show Google API / auth failures as one readable line instead of a stack trace.
-        from google.auth.exceptions import GoogleAuthError
-        from googleapiclient.errors import HttpError
-        if isinstance(exc, HttpError):
-            typer.secho(f"Google Drive error ({exc.resp.status}): {exc.reason}",
-                        fg=typer.colors.RED, err=True)
-            raise typer.Exit(1)
-        if isinstance(exc, GoogleAuthError):
-            typer.secho("Google sign-in failed or expired. Re-run "
-                        "`unidrive account add-google` for that account.",
-                        fg=typer.colors.RED, err=True)
-            raise typer.Exit(1)
-        raise
+        # Show Google API / sign-in failures as one readable line instead of a stack trace.
+        from .backends.gdrive import describe_error
+        msg = describe_error(exc)
+        if msg is None:
+            raise
+        typer.secho(f"Error: {msg}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(1)
 
 
 # ---------------------------------------------------------------- accounts
 @account_app.command("add-google")
 def add_google():
     """Sign in to a Google account and add its Drive to the pool (re-run to reconnect)."""
-    acct = _run(lambda: _drive().accounts.add_google())
+    d = _drive()
+    acct = _run(lambda: d.accounts.add_google())
     typer.secho(f"Connected {acct.label} (id {acct.id})", fg=typer.colors.GREEN)
+    r = _run(lambda: d.restore_detached(acct.id, progress=typer.echo))
+    if r["restored"]:
+        typer.secho(f"Restored {r['restored']} file(s) from when it was disconnected.",
+                    fg=typer.colors.GREEN)
+
+
+@account_app.command("set-client")
+def set_client(file: Path = typer.Argument(..., exists=True, dir_okay=False, readable=True)):
+    """Install the Google OAuth client file (Desktop app JSON from Google Cloud)."""
+    _run(lambda: _drive().accounts.set_client_secret(file.read_bytes()))
+    typer.secho("Google sign-in is set up. Now run: unidrive account add-google",
+                fg=typer.colors.GREEN)
 
 
 @account_app.command("add-local")
@@ -79,7 +86,7 @@ def list_accounts():
         return
     for d in u["drives"]:
         state = "" if d["enabled"] else " [paused]"
-        state += "" if d["status"] == "ok" else f" [{d['status']}]"
+        state += "" if d["status"] == "ok" else f" [{d['message']}]"
         typer.echo(f"{d['id']}  {d['label']:<36} {d['kind']:<7} "
                    f"used {_fmt(d['used'])} / {_fmt(d['total'])}, "
                    f"UniDrive data {_fmt(d['unidrive_bytes'])}{state}")
@@ -87,7 +94,7 @@ def list_accounts():
 
 @account_app.command("drain")
 def drain(account: str):
-    """Move every file piece off ACCOUNT onto the other drives (then it can be removed)."""
+    """Optional: move every file off ACCOUNT onto the other drives before disconnecting."""
     d = _drive()
     n = _run(lambda: d.drain(account, progress=typer.echo))
     typer.secho(f"Moved {n} file(s). '{account}' is paused; remove it with "
@@ -95,10 +102,18 @@ def drain(account: str):
 
 
 @account_app.command("remove")
-def remove(account: str):
-    """Disconnect a drive (must be drained first)."""
-    _run(lambda: _drive().accounts.remove(account))
-    typer.secho(f"Removed {account}", fg=typer.colors.GREEN)
+def remove(account: str, yes: bool = typer.Option(False, "--yes", "-y", help="Don't ask.")):
+    """Disconnect a drive. Its files stay in that account; reconnecting restores them."""
+    d = _drive()
+    acct = _run(lambda: d.accounts.get(account))
+    info = next((x for x in d.usage()["drives"] if x["id"] == acct.id), {})
+    if info.get("only_here"):
+        typer.echo(f"{info['only_here']} file(s) are only on '{acct.label}'. They'll leave "
+                   "UniDrive until you reconnect it (nothing is deleted from the account).")
+    if not yes:
+        typer.confirm(f"Disconnect '{acct.label}'?", abort=True)
+    r = _run(lambda: d.disconnect(acct.id))
+    typer.secho(f"Disconnected {r['label']}", fg=typer.colors.GREEN)
 
 
 # ---------------------------------------------------------------- files
@@ -107,7 +122,7 @@ def ls(path: str = typer.Argument("/")):
     """List a folder."""
     for e in _run(lambda: _drive().ls(path)):
         kind = "DIR " if e.is_dir else "    "
-        where = "" if e.is_dir else "  [" + ", ".join(e.locations) + "]"
+        where = "" if e.is_dir else "  [" + ", ".join(" + ".join(c) for c in e.copies) + "]"
         typer.echo(f"{kind}{_fmt(e.size):>10}  {e.name}{where}")
 
 
@@ -120,7 +135,9 @@ def mkdir(path: str, parents: bool = typer.Option(False, "-p", "--parents")):
 @app.command()
 def put(local: Path = typer.Argument(..., exists=True, dir_okay=False, readable=True),
         dest: str = typer.Argument(None, help="Destination path (default: /<filename>)"),
-        overwrite: bool = typer.Option(False, "--overwrite")):
+        overwrite: bool = typer.Option(False, "--overwrite"),
+        to: list[str] = typer.Option(None, "--to", help="Account (email or id) to store a copy "
+                                     "on; repeat for several copies. Default: automatic")):
     """Upload a local file."""
     d = _drive()
 
@@ -135,10 +152,12 @@ def put(local: Path = typer.Argument(..., exists=True, dir_okay=False, readable=
             except UniDriveError:
                 pass
         with open(local, "rb") as f:
-            return d.put(target, f, os.fstat(f.fileno()).st_size, overwrite=overwrite)
+            return d.put(target, f, os.fstat(f.fileno()).st_size, overwrite=overwrite,
+                         targets=to or None)
 
     e = _run(go)
-    typer.secho(f"Uploaded {e.path} ({_fmt(e.size)}) → {', '.join(e.locations) or 'empty'}",
+    typer.secho(f"Uploaded {e.path} ({_fmt(e.size)}) → "
+                f"{', '.join(' + '.join(c) for c in e.copies) or 'empty'}",
                 fg=typer.colors.GREEN)
 
 
@@ -163,6 +182,15 @@ def get(path: str, local: Path = typer.Argument(None),
     finally:
         Path(tmp).unlink(missing_ok=True)
     typer.secho(f"Downloaded to {target}", fg=typer.colors.GREEN)
+
+
+@app.command()
+def place(path: str, to: list[str] = typer.Option(..., "--to", help="Account to keep a copy "
+                                                  "on; repeat for several copies")):
+    """Choose which account(s) hold a file: one full copy on each --to account."""
+    e = _run(lambda: _drive().set_locations(path, to, progress=typer.echo))
+    typer.secho(f"{e.path} is now stored on: {', '.join(' + '.join(c) for c in e.copies)}",
+                fg=typer.colors.GREEN)
 
 
 @app.command()

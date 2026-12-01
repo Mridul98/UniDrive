@@ -39,6 +39,7 @@
     --danger: #eb6263;
     --track: #262626;
     --other-usage: #474747;
+    --ok-ink: #53c556;
     --c-images: #338ced;
     --c-videos: #e76624;
     --c-audio: #00a888;
@@ -52,6 +53,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body {
   margin: 0; background: var(--page); color: var(--ink);
   font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -209,6 +211,63 @@ table.mini tr:last-child td { border-bottom: 0; }
 }
 .swatch.seg-other-usage { border: 1px solid var(--other-usage); }
 
+/* ---- accounts ---- */
+.h { font-size: 17px; margin: 0; }
+.setup .steps { margin: 0 0 16px; padding-left: 20px; display: grid; gap: 6px; }
+.setup a { color: var(--accent); }
+code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--track); padding: 1px 5px; border-radius: 4px; }
+.accounts { display: grid; gap: 10px; }
+.acct {
+  background: var(--surface); border: 1px solid var(--ring); border-radius: 12px; padding: 14px 16px;
+  display: grid; grid-template-columns: 40px 1fr auto; gap: 4px 14px; align-items: center;
+}
+.acct.paused { opacity: .75; }
+.avatar {
+  grid-row: span 2; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center;
+  font-weight: 650; font-size: 16px; color: #fff; background: var(--accent);
+}
+.acct-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-weight: 600; min-width: 0; }
+.acct-title .email { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct-meta { grid-column: 2; color: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.acct-meter { grid-column: 2 / -1; height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; margin-top: 6px; display: flex; }
+.acct-meter .uni { background: var(--accent); }
+.acct-meter .oth { background: repeating-linear-gradient(45deg, var(--other-usage) 0 3px, transparent 3px 6px); }
+.acct-actions { grid-row: 1 / span 2; grid-column: 3; display: flex; gap: 6px; }
+.status { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 550; }
+.status.ok { color: var(--ok-ink, #006c10); }
+.status.bad { color: var(--danger); }
+.status.paused { color: var(--ink-2); }
+.job {
+  display: flex; align-items: center; gap: 10px; background: var(--hover); border: 1px solid var(--ring);
+  border-radius: 10px; padding: 10px 14px; margin-bottom: 12px; font-weight: 550;
+}
+.job.err { background: transparent; color: var(--danger); }
+.job.err .spinner { display: none; }
+.spinner {
+  width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--axis); border-top-color: var(--accent);
+  animation: spin .8s linear infinite; flex: none;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+.hint { color: var(--ink-2); font-size: 12px; margin-top: 14px; }
+
+/* ---- placement ---- */
+.place-opt { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; cursor: pointer; }
+.place-opt input, .place-list input { width: auto; padding: 0; margin: 3px 0 0; background: none; }
+.place-list { display: grid; gap: 4px; margin: 4px 0 4px 26px; }
+.place-list label {
+  display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center;
+  padding: 7px 10px; border: 1px solid var(--ring); border-radius: 8px; cursor: pointer;
+}
+.place-list label:hover { background: var(--hover); }
+.place-list label.disabled { opacity: .5; cursor: not-allowed; }
+.place-list .free { color: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.place-list .acct-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.place-list.off { opacity: .45; pointer-events: none; }
+.place-list.flush { margin-left: 0; }
+.place-note { font-size: 12px; margin: 10px 0 0 !important; min-height: 1em; }
+.place-note.warn { color: var(--danger) !important; }
+.copies { display: inline-block; font-size: 11px; font-weight: 600; color: var(--accent); margin-left: 2px; }
+
 /* ---- overlays ---- */
 dialog {
   border: 1px solid var(--ring); border-radius: 14px; padding: 20px; width: min(440px, 92vw);
@@ -243,4 +302,6 @@ dialog input:focus { outline: 2px solid var(--accent); border-color: transparent
   .grid2 { grid-template-columns: 1fr; }
   .col-type, .col-mod, .col-where { display: none; }
   .hbar { grid-template-columns: 96px 1fr 110px; }
+  .acct { grid-template-columns: 40px 1fr; }
+  .acct-actions { grid-row: auto; grid-column: 1 / -1; flex-wrap: wrap; }
 }

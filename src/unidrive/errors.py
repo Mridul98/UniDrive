@@ -43,3 +43,7 @@ class NoAccounts(UniDriveError):
 
 class ConfigError(UniDriveError):
     pass
+
+
+class AuthExpired(UniDriveError):
+    """The account's Google sign-in expired or was revoked; it must be reconnected."""

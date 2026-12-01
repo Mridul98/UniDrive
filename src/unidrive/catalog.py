@@ -43,17 +43,31 @@ CREATE TABLE IF NOT EXISTS nodes (
     UNIQUE (parent_id, name)
 );
 
+-- A file has one or more copies; each copy is a full set of pieces (idx 0..n).
 CREATE TABLE IF NOT EXISTS chunks (
     node_id     TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+    copy        INTEGER NOT NULL DEFAULT 0,
     idx         INTEGER NOT NULL,
     account_id  TEXT NOT NULL REFERENCES accounts(id),
     remote_id   TEXT NOT NULL,
     offset      INTEGER NOT NULL,
     size        INTEGER NOT NULL,
     sha256      TEXT NOT NULL,
-    PRIMARY KEY (node_id, idx)
+    PRIMARY KEY (node_id, copy, idx)
 );
 CREATE INDEX IF NOT EXISTS chunks_account ON chunks(account_id);
+
+-- Files whose copies were on an account that has been disconnected. Their pieces are
+-- left in place so reconnecting that account (same kind + external_id) restores them.
+CREATE TABLE IF NOT EXISTS detached (
+    kind        TEXT NOT NULL,
+    external_id TEXT NOT NULL,
+    node_id     TEXT NOT NULL,
+    path        TEXT NOT NULL,
+    size        INTEGER NOT NULL,
+    detached_at REAL NOT NULL,
+    PRIMARY KEY (kind, external_id, node_id)
+);
 
 -- Remote objects that should be deleted but could not be yet (retry with `gc`).
 CREATE TABLE IF NOT EXISTS orphans (
@@ -93,12 +107,15 @@ class Chunk:
     offset: int
     size: int
     sha256: str
+    copy: int = 0
 
 
 class Catalog:
     def __init__(self, path: Path):
         self.path = path
         new = not path.exists()
+        if not new:
+            self._migrate()
         with self.connect() as db:
             db.executescript(_SCHEMA)
             now = time.time()
@@ -107,6 +124,35 @@ class Catalog:
                 " VALUES (?, NULL, '', 1, ?, ?)", (ROOT_ID, now, now))
         if new:
             os.chmod(path, 0o600)
+
+    def _migrate(self) -> None:
+        """Upgrade catalogs created before files could have multiple copies."""
+        with self.connect() as db:
+            cols = [r["name"] for r in db.execute("PRAGMA table_info(chunks)")]
+        if not cols or "copy" in cols:
+            return
+        # Keep a backup of the catalog before changing its structure.
+        backup_path = self.path.with_name(f"{self.path.name}.bak-{int(time.time())}")
+        src, dst = sqlite3.connect(self.path), sqlite3.connect(backup_path)
+        try:
+            src.backup(dst)
+        finally:
+            src.close()
+            dst.close()
+        os.chmod(backup_path, 0o600)
+        with self.connect() as db:
+            db.execute("ALTER TABLE chunks RENAME TO chunks_old")
+            db.execute(
+                "CREATE TABLE chunks (node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,"
+                " copy INTEGER NOT NULL DEFAULT 0, idx INTEGER NOT NULL,"
+                " account_id TEXT NOT NULL REFERENCES accounts(id), remote_id TEXT NOT NULL,"
+                " offset INTEGER NOT NULL, size INTEGER NOT NULL, sha256 TEXT NOT NULL,"
+                " PRIMARY KEY (node_id, copy, idx))")
+            db.execute("INSERT INTO chunks (node_id, copy, idx, account_id, remote_id, offset,"
+                       " size, sha256) SELECT node_id, 0, idx, account_id, remote_id, offset,"
+                       " size, sha256 FROM chunks_old")
+            db.execute("DROP TABLE chunks_old")
+            db.execute("CREATE INDEX IF NOT EXISTS chunks_account ON chunks(account_id)")
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
@@ -163,9 +209,15 @@ class Catalog:
 
     # ---- chunks ------------------------------------------------------------
     def chunks_for(self, db: sqlite3.Connection, node_id: str) -> list[Chunk]:
-        rows = db.execute("SELECT * FROM chunks WHERE node_id = ? ORDER BY idx",
+        rows = db.execute("SELECT * FROM chunks WHERE node_id = ? ORDER BY copy, idx",
                           (node_id,)).fetchall()
         return [Chunk(**dict(r)) for r in rows]
+
+    def copies_for(self, db: sqlite3.Connection, node_id: str) -> dict[int, list[Chunk]]:
+        copies: dict[int, list[Chunk]] = {}
+        for c in self.chunks_for(db, node_id):
+            copies.setdefault(c.copy, []).append(c)
+        return copies
 
     def chunks_on_account(self, db: sqlite3.Connection, account_id: str) -> list[Chunk]:
         rows = db.execute("SELECT * FROM chunks WHERE account_id = ?", (account_id,)).fetchall()
@@ -173,9 +225,9 @@ class Catalog:
 
     def insert_chunk(self, db: sqlite3.Connection, c: Chunk) -> None:
         db.execute(
-            "INSERT INTO chunks (node_id, idx, account_id, remote_id, offset, size, sha256)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (c.node_id, c.idx, c.account_id, c.remote_id, c.offset, c.size, c.sha256))
+            "INSERT INTO chunks (node_id, copy, idx, account_id, remote_id, offset, size, sha256)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (c.node_id, c.copy, c.idx, c.account_id, c.remote_id, c.offset, c.size, c.sha256))
 
     # ---- orphans -----------------------------------------------------------
     def queue_orphan(self, account_id: str, remote_id: str) -> None:

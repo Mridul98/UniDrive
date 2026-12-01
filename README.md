@@ -19,14 +19,19 @@ no logging into each account and no manual bookkeeping of which drive still has 
 ## Features
 
 - **One folder tree** across all your Google accounts, with drag-and-drop upload.
-- **Automatic placement.** Each new file goes to the account with the most free space.
+- **Automatic placement.** By default each new file goes to the account with the most free space.
+- **Or choose yourself.** Use **Save to** to pick which account(s) new uploads go to, or the
+  **Locations** action on any file. Picking several accounts keeps a **full copy on each**, so
+  a file survives losing an account. Downloads automatically fall back to another copy.
 - **Big files just work.** A file larger than any single account's free space is split across
   accounts automatically and put back together on download.
 - **Storage insights.** Combined capacity, space used **by file type** (images, videos,
   documents, …), how full each account is, and your largest files.
 - **Integrity checks.** Every stored piece is SHA-256 verified when downloaded.
 - **Recoverable.** If the local file list is lost, `unidrive rebuild` restores it from the drives.
-- **Retire an account safely.** `unidrive account drain` moves its files to the other accounts.
+- **Manage accounts in the app.** Connect, reconnect, pause or disconnect Google accounts from
+  the Accounts tab. Disconnecting never moves or deletes files: they stay in that Google
+  account and come back when you reconnect it.
 
 ## How it works
 
@@ -88,39 +93,37 @@ This registers UniDrive with Google so your accounts can grant it access.
    - *Audience → Test users:* add **every** Gmail address you'll connect.
 4. **Create credentials:** *APIs & Services → Credentials → Create credentials → OAuth client ID*,
    type **Desktop app**. Click **Download JSON**.
-5. Put the file in place and restrict it:
-   ```bash
-   mkdir -p ~/.unidrive && chmod 700 ~/.unidrive
-   mv ~/Downloads/client_secret_*.json ~/.unidrive/client_secret.json
-   chmod 600 ~/.unidrive/client_secret.json
-   ```
-   This file is git-ignored. Never commit it.
+5. Start UniDrive (`uv run unidrive serve`), open the **Accounts** tab and click
+   **Upload client file**. UniDrive checks the file, accepting only Google's official sign-in
+   servers, and stores it readable only by you. The file is git-ignored; never commit it.
+
+   *(Terminal alternative: `uv run unidrive account set-client ~/Downloads/client_secret_….json`)*
 
 ### Step 2: Connect your Google accounts
 
-Run once **per account**:
+In the **Accounts** tab click **Connect Google account**. A Google sign-in tab opens: pick
+the account (use **Use another account** for the 2nd, 3rd, …), click **Continue** on the
+"Google hasn't verified this app" screen (expected for your own test app), and approve.
+The account appears in the list. Repeat for each account.
 
-```bash
-uv run unidrive account add-google
-```
+From the Accounts tab you can also:
 
-A browser tab opens. Pick the account (use **Use another account** for the 2nd, 3rd, …),
-click **Continue** on the "Google hasn't verified this app" screen (expected for your own
-test app), and approve. Then check:
+| Action | What it does |
+|---|---|
+| **Reconnect** | Sign in again (e.g. after the 7-day expiry). Google's page is pre-filled with that account |
+| **Pause / Resume** | A paused account gets no new files; existing files stay readable |
+| **Disconnect** | UniDrive stops using the account. Nothing is moved or deleted. Files that also have a copy on another account stay available; files stored only there leave UniDrive until you reconnect the account, which restores them |
 
-```bash
-uv run unidrive account list
-```
+*(Terminal alternative: `uv run unidrive account add-google`, once per account.)*
 
-### Step 3: Open the app
+### Step 3: Use it
 
-```bash
-uv run unidrive serve        # http://127.0.0.1:8765, Ctrl+C to stop
-```
+Open the **Files** tab to upload and manage files, and **Storage** for the breakdown by type
+and by account.
 
 > **7-day sign-in expiry:** while the Google app is in *Testing* mode, Google expires each
-> account's sign-in after 7 days. When an account shows as unreachable, run
-> `uv run unidrive account add-google` again for it. It reconnects in place, and no files are lost.
+> account's sign-in after 7 days. The Accounts tab then shows **Sign-in expired**: click
+> **Reconnect**. No files are lost.
 > To avoid this, click **Publish app** on the consent screen.
 
 ---
@@ -131,17 +134,19 @@ uv run unidrive serve        # http://127.0.0.1:8765, Ctrl+C to stop
 |---|---|
 | `unidrive serve` | Start the web app (this computer only) |
 | `unidrive ls [/path]` | List a folder |
-| `unidrive put FILE [/dest]` | Upload (`--overwrite` to replace) |
+| `unidrive put FILE [/dest]` | Upload (`--overwrite` to replace; `--to ACCOUNT` one or more times to choose accounts) |
+| `unidrive place PATH --to A [--to B]` | Keep one full copy of a file on each chosen account |
 | `unidrive get /path [LOCAL]` | Download (verified before it's saved) |
 | `unidrive mv SRC DST` | Move or rename |
 | `unidrive rm PATH [-r]` | Delete from every drive |
 | `unidrive mkdir PATH [-p]` | Create a folder |
 | `unidrive usage` | Combined space and breakdown by file type |
+| `unidrive account set-client FILE` | Install the Google OAuth client file |
 | `unidrive account add-google` | Connect (or reconnect) a Google account |
 | `unidrive account add-local LABEL` | Add a simulated drive for demos |
 | `unidrive account list` | Show connected accounts and space |
-| `unidrive account drain ACCT` | Move an account's files onto the other accounts |
-| `unidrive account remove ACCT` | Disconnect a drained account |
+| `unidrive account remove ACCT` | Disconnect an account (files stay there; reconnecting restores them) |
+| `unidrive account drain ACCT` | Optional: move an account's files onto the other accounts first |
 | `unidrive rebuild` | Recover the file list from the drives |
 | `unidrive gc` | Retry cleanup of pieces whose deletion failed |
 
@@ -172,6 +177,7 @@ uv run pytest
 uv run python scripts/live_test.py run       # folders, uploads, placement, downloads,
                                              # rename/move, split across accounts,
                                              # pieces present in Drive, rebuild, usage
+uv run python scripts/live_test.py copies    # copy on every account, then reduce to one
 uv run python scripts/live_test.py cleanup   # deletes the test folder and verifies
                                              # nothing is left in Google Drive
 ```
@@ -185,10 +191,11 @@ uploads and downloads themselves are real.
 
 | Message | Fix |
 |---|---|
-| `OAuth client file not found` | Save the downloaded JSON as `~/.unidrive/client_secret.json` (Step 1.5) |
+| `Google sign-in isn't set up yet` | Upload the client file in the Accounts tab (Step 1.5) |
 | `Google Drive API has not been used in project …` | Enable the Drive API (Step 1.2) and wait a few minutes |
 | Browser shows `access_denied` / "access blocked" | Add that Gmail address under **Test users** (Step 1.3) |
-| Account shows as unreachable, or `Google sign-in failed or expired` | Re-run `uv run unidrive account add-google` for that account |
+| Account shows **Sign-in expired** | Click **Reconnect** in the Accounts tab |
+| `Google sign-in was cancelled, denied or timed out` | Click Connect again and finish within 5 minutes; check the account is a Test user |
 | `No OS keychain is available` | Allow Keychain access when macOS asks; UniDrive won't store sign-ins unencrypted |
 | `Not enough space` | All accounts together are full (after the per-account reserve); connect another account |
 
@@ -219,6 +226,7 @@ src/unidrive/
   secrets.py         token encryption (key in OS keychain)
   paths.py           path/name validation
   categories.py      file-type buckets for the storage view
+  jobs.py            background tasks (Google sign-in, moving files)
   cli.py             `unidrive` command
   web/app.py         local web server + API
   web/static/        web app (HTML/CSS/JS, logo)
@@ -230,8 +238,10 @@ scripts/live_test.py live test against real Google accounts
 
 - **Single user, single machine.** The catalog is a local SQLite file. A team version would
   move it to a hosted database with company sign-in (SSO).
-- **No redundancy yet.** Each piece lives on one account; losing an account loses its pieces.
-  Next step: optional replication (each piece on two accounts).
+- **Copies are opt-in.** Automatically placed files have a single copy; choose two or more
+  accounts (Save to / Locations) for files you can't afford to lose.
 - Uploads stream through your computer (web uploads are buffered to a temp file first).
 - Google Docs/Sheets/Slides created inside Google aren't pooled, only files uploaded via UniDrive.
 - Empty folders and zero-byte files aren't restored by `rebuild`.
+- If a file was split across accounts and one of them is disconnected, the pieces on the other
+  accounts stay in place (so reconnecting restores the file) and still use their space.

@@ -90,10 +90,38 @@ class AccountRegistry:
         return self._insert("local", label, uuid.uuid4().hex, None,
                             {"capacity": capacity_bytes})
 
-    def add_google(self) -> Account:
+    def client_configured(self) -> bool:
+        from .backends import gdrive
+        try:
+            gdrive.load_client_config(self.settings.client_secret_path)
+            return True
+        except UniDriveError:
+            return False
+
+    def set_client_secret(self, raw: bytes) -> None:
+        """Validate and install the Google OAuth client file (owner-only, atomic)."""
+        import os
+        import tempfile
+        from .backends import gdrive
+        config = gdrive.validate_client_config(raw)
+        self.settings.ensure_home()
+        fd, tmp = tempfile.mkstemp(dir=self.settings.home, prefix=".client-")
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "w") as f:
+                json.dump(config, f)
+            os.replace(tmp, self.settings.client_secret_path)
+        except BaseException:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+            raise
+
+    def add_google(self, login_hint: str | None = None,
+                   timeout_seconds: int | None = None) -> Account:
         from .backends import gdrive
         self.settings.ensure_home()
-        creds = gdrive.authorize(self.settings.client_secret_path)
+        creds = gdrive.authorize(self.settings.client_secret_path, login_hint=login_hint,
+                                 timeout_seconds=timeout_seconds)
         external_id, email = gdrive.whoami(creds)
         secret = secrets.encrypt(gdrive.credentials_to_json(creds))
         with self.catalog.connect() as db:
@@ -112,6 +140,9 @@ class AccountRegistry:
         acct = self.get(account_id)
         with self.catalog.connect() as db:
             db.execute("UPDATE accounts SET enabled = ? WHERE id = ?", (int(enabled), acct.id))
+
+    def forget_backend(self, account_id: str) -> None:
+        self._backends.pop(account_id, None)
 
     def remove(self, account_id: str) -> None:
         acct = self.get(account_id)

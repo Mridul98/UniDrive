@@ -1,6 +1,6 @@
 """Live end-to-end test of UniDrive against the real connected Google accounts.
 
-Only touches /UniDrive-Test inside UniDrive. Usage: live_test.py run | cleanup
+Only touches /UniDrive-Test inside UniDrive. Usage: live_test.py run | copies | cleanup
 """
 
 import hashlib
@@ -152,8 +152,41 @@ def cleanup(d):
     check("9c. No pending cleanup", failed == 0)
 
 
+def copies(d):
+    """Store a file on every account as copies, then reduce to one copy, then clean up."""
+    accts = [a for a in d.accounts.list() if a.enabled]
+    if len(accts) < 2:
+        print("Needs at least 2 connected accounts.")
+        sys.exit(1)
+    d.mkdir(T, parents=True) if not _exists(d, T) else None
+    data = os.urandom(1 * MB)
+    e = d.put(f"{T}/copies.bin", io.BytesIO(data), len(data), targets=[a.id for a in accts])
+    check("C1. Upload with a copy on every account", len(e.copies) == len(accts),
+          " | ".join(" + ".join(c) for c in e.copies))
+    nid = test_node_ids(d)
+    present = remote_pieces(d)
+    check("C2. Each account really holds a copy in Google Drive",
+          all(nid & present[a.label] for a in accts))
+    check("C3. Download matches original", sha(fetch(d, f"{T}/copies.bin")) == sha(data))
+    keep = accts[-1]
+    e = d.set_locations(f"{T}/copies.bin", [keep.id])
+    present = remote_pieces(d)
+    check("C4. Locations: keep only one copy", e.copies == [[keep.label]]
+          and all(not (nid & present[a.label]) for a in accts if a.id != keep.id),
+          f"now on {keep.label}")
+    check("C5. Still downloads intact", sha(fetch(d, f"{T}/copies.bin")) == sha(data))
+
+
+def _exists(d, path):
+    try:
+        d.stat(path)
+        return True
+    except Exception:
+        return False
+
+
 if __name__ == "__main__":
     drive = UnifiedDrive(load_settings())
-    {"run": run, "cleanup": cleanup}[sys.argv[1]](drive)
+    {"run": run, "cleanup": cleanup, "copies": copies}[sys.argv[1]](drive)
     print(f"\n{sum(results)}/{len(results)} checks passed")
     sys.exit(0 if all(results) else 1)

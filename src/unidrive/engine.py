@@ -28,13 +28,21 @@ from .accounts import AccountRegistry
 from .catalog import ROOT_ID, Catalog, Chunk, Node
 from .categories import category_for, mime_for
 from .config import Settings
-from .errors import (AlreadyExists, DirectoryNotEmpty, IntegrityError, InsufficientSpace,
+from .errors import (AlreadyExists, AuthExpired, DirectoryNotEmpty, IntegrityError, InsufficientSpace,
                      InvalidPath, IsADirectory, NoAccounts, NotADirectory, NotFound,
                      UniDriveError)
 
 log = logging.getLogger("unidrive")
 
 _HASH_BUF = 1024 * 1024
+
+
+def _human(n: float) -> str:
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if n < 1024 or unit == "TB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+    return str(n)
 
 
 @dataclass
@@ -47,6 +55,8 @@ class Entry:
     category: str | None = None
     mime: str | None = None
     locations: list[str] = field(default_factory=list)
+    # One entry per copy of the file; each lists the account(s) holding that copy's pieces.
+    copies: list[list[str]] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -135,10 +145,13 @@ class UnifiedDrive:
         if node.is_dir:
             return Entry(paths.join(parts), node.name or "/", True,
                          self.catalog.subtree_size(db, node.id), node.modified_at)
-        locs = sorted({labels.get(c.account_id, c.account_id)
-                       for c in self.catalog.chunks_for(db, node.id)})
+        copies = []
+        for chunks in self.catalog.copies_for(db, node.id).values():
+            copies.append(list(dict.fromkeys(labels.get(c.account_id, c.account_id)
+                                             for c in chunks)))
+        locs = sorted({label for copy in copies for label in copy})
         return Entry(paths.join(parts), node.name, False, node.size, node.modified_at,
-                     node.category, node.mime, locs)
+                     node.category, node.mime, locs, copies)
 
     def _delete_remote(self, chunks: list[Chunk]) -> None:
         for c in chunks:
@@ -165,11 +178,12 @@ class UnifiedDrive:
                             a.label, exc_info=True)
         return free
 
-    def _plan(self, size: int) -> list[tuple[str, int, int]]:
-        """Return [(account_id, offset, length)] and reserve that space."""
+    def _plan(self, size: int, exclude: frozenset[str] | set[str] = frozenset()
+              ) -> list[tuple[str, int, int]]:
+        """Automatic placement: return [(account_id, offset, length)] and reserve that space."""
         if size == 0:
             return []
-        free = self._free_space()
+        free = {aid: f for aid, f in self._free_space().items() if aid not in exclude}
         with self._plan_lock:
             avail = {aid: f - self._inflight[aid] for aid, f in free.items()}
             if not avail:
@@ -195,13 +209,36 @@ class UnifiedDrive:
                 self._inflight[aid] += length
             return plan
 
+    def _plan_on(self, account_id: str, size: int) -> list[tuple[str, int, int]]:
+        """Manual placement: a whole copy on one chosen account. Reserves the space."""
+        acct = self.accounts.get(account_id)
+        if not acct.enabled:
+            raise UniDriveError(f"'{acct.label}' is paused. Resume it to store files there.")
+        if size == 0:
+            return []
+        try:
+            free = self.accounts.backend(acct.id).quota().free(self.settings.reserve_bytes)
+        except UniDriveError:
+            raise
+        except Exception:
+            log.warning("Account %s unreachable", acct.label, exc_info=True)
+            raise InsufficientSpace(f"'{acct.label}' can't be reached right now.")
+        with self._plan_lock:
+            avail = free - self._inflight[acct.id]
+            if avail < size:
+                raise InsufficientSpace(
+                    f"'{acct.label}' doesn't have room for this file "
+                    f"({_human(max(0, avail))} free, {_human(size)} needed).")
+            self._inflight[acct.id] += size
+        return [(acct.id, 0, size)]
+
     def _release(self, plan: list[tuple[str, int, int]]) -> None:
         with self._plan_lock:
             for aid, _, length in plan:
                 self._inflight[aid] -= length
 
     def _upload_pieces(self, src: BinaryIO, plan, node_id: str, logical_path: str,
-                       size: int) -> tuple[list[Chunk], str]:
+                       size: int, copy: int = 0) -> tuple[list[Chunk], str]:
         """Upload each planned slice of `src`. On failure, removes what was uploaded."""
         whole = hashlib.sha256()
         uploaded: list[Chunk] = []
@@ -215,10 +252,10 @@ class UnifiedDrive:
                     whole.update(buf)
                 sha = piece.hexdigest()
                 sl.seek(0)
-                props = {"ud_node": node_id, "ud_off": str(off), "ud_len": str(length),
-                         "ud_sha": sha}
+                props = {"ud_node": node_id, "ud_copy": str(copy), "ud_off": str(off),
+                         "ud_len": str(length), "ud_sha": sha}
                 rid = self.accounts.backend(aid).upload(sl, length, props, description)
-                uploaded.append(Chunk(node_id, idx, aid, rid, off, length, sha))
+                uploaded.append(Chunk(node_id, idx, aid, rid, off, length, sha, copy))
         except BaseException:
             self._delete_remote(uploaded)
             raise
@@ -250,18 +287,42 @@ class UnifiedDrive:
             node = self._require(db, parts)
             if node.is_dir:
                 raise IsADirectory(f"'{paths.join(parts)}' is a folder.")
-            chunks = self.catalog.chunks_for(db, node.id)
+            copies = self.catalog.copies_for(db, node.id)
             entry = self._entry(db, node, parts, self._labels())
+        if node.size == 0:
+            return entry
+        if not copies:
+            raise IntegrityError(f"'{entry.path}' is incomplete.")
+        # Try each copy in turn: if one account is unreachable or a piece is damaged,
+        # fall back to the next copy.
+        start = out.tell() if out.seekable() else None
+        last_error: BaseException | None = None
+        for chunks in copies.values():
+            try:
+                self._download_copy(chunks, out, entry.path, node.size)
+                return entry
+            except Exception as exc:
+                last_error = exc
+                log.warning("A copy of %s failed; trying another copy if available", entry.path,
+                            exc_info=True)
+                if start is None:
+                    break
+                out.seek(start)
+                out.truncate()
+        assert last_error is not None
+        raise last_error
+
+    def _download_copy(self, chunks: list[Chunk], out: BinaryIO, logical: str,
+                       size: int) -> None:
         total = 0
         for c in chunks:
             w = _HashingWriter(out)
             self.accounts.backend(c.account_id).download(c.remote_id, w)
             if w.count != c.size or w.sha.hexdigest() != c.sha256:
-                raise IntegrityError(f"A piece of '{entry.path}' is corrupted on one drive.")
+                raise IntegrityError(f"A piece of '{logical}' is corrupted on one drive.")
             total += w.count
-        if total != node.size:
-            raise IntegrityError(f"'{entry.path}' is incomplete.")
-        return entry
+        if total != size:
+            raise IntegrityError(f"'{logical}' is incomplete.")
 
     # ------------------------------------------------------------------ writes
     def mkdir(self, path: str, parents: bool = False) -> Entry:
@@ -289,8 +350,13 @@ class UnifiedDrive:
                 node = child
             return self._entry(db, node, parts, {})
 
-    def put(self, dest: str, src: BinaryIO, size: int, overwrite: bool = False) -> Entry:
-        """Store `size` bytes from seekable `src` at logical path `dest`."""
+    def put(self, dest: str, src: BinaryIO, size: int, overwrite: bool = False,
+            targets: list[str] | None = None) -> Entry:
+        """Store `size` bytes from seekable `src` at logical path `dest`.
+
+        `targets=None` places the file automatically. Otherwise it is a list of account
+        ids/labels, and a full copy of the file is stored on each of them.
+        """
         parts = paths.split(dest)
         if not parts:
             raise InvalidPath("Choose a file name.")
@@ -306,11 +372,29 @@ class UnifiedDrive:
                 raise AlreadyExists(f"'{logical}' already exists.")
 
         node_id = uuid.uuid4().hex
-        plan = self._plan(size)
+        if targets:
+            plans: list = []
+            try:
+                for t in dict.fromkeys(targets):
+                    plans.append(self._plan_on(t, size))
+            except BaseException:
+                for p in plans:
+                    self._release(p)
+                raise
+        else:
+            plans = [self._plan(size)]
+        chunks: list[Chunk] = []
+        sha = hashlib.sha256(b"").hexdigest()
         try:
-            chunks, sha = self._upload_pieces(src, plan, node_id, logical, size)
+            for copy_no, plan in enumerate(plans):
+                pieces, sha = self._upload_pieces(src, plan, node_id, logical, size, copy_no)
+                chunks += pieces
+        except BaseException:
+            self._delete_remote(chunks)
+            raise
         finally:
-            self._release(plan)
+            for p in plans:
+                self._release(p)
 
         old_chunks: list[Chunk] = []
         try:
@@ -322,6 +406,7 @@ class UnifiedDrive:
                 if existing:
                     old_chunks = self.catalog.chunks_for(db, existing.id)
                     db.execute("DELETE FROM nodes WHERE id = ?", (existing.id,))
+                    db.execute("DELETE FROM detached WHERE node_id = ?", (existing.id,))
                 now = time.time()
                 db.execute(
                     "INSERT INTO nodes (id, parent_id, name, is_dir, size, sha256, mime, category,"
@@ -334,6 +419,73 @@ class UnifiedDrive:
             self._delete_remote(chunks)
             raise
         self._delete_remote(old_chunks)
+        return self.stat(logical)
+
+    def set_locations(self, path: str, accounts: list[str],
+                      progress=lambda msg: None) -> Entry:
+        """Keep exactly one full copy of the file on each of `accounts` (ids or labels).
+
+        Copies already on a chosen account are kept, new ones are uploaded, and copies
+        elsewhere (including split copies) are removed once the new copies are safe.
+        """
+        parts = paths.split(path)
+        targets = list(dict.fromkeys(self.accounts.get(a).id for a in accounts))
+        if not targets:
+            raise InvalidPath("Choose at least one account.")
+        with self.catalog.connect() as db:
+            node = self._require(db, parts)
+            if node.is_dir:
+                raise IsADirectory("Choose a file, not a folder.")
+            copies = self.catalog.copies_for(db, node.id)
+        logical = paths.join(parts)
+        if node.size == 0:
+            raise InvalidPath("Empty files don't take up space on any account.")
+
+        whole: dict[str, int] = {}
+        for copy_no, chunks in copies.items():
+            holders = {c.account_id for c in chunks}
+            if len(holders) == 1:
+                whole.setdefault(holders.pop(), copy_no)
+        keep = {whole[t] for t in targets if t in whole}
+        to_add = [t for t in targets if t not in whole]
+        drop = [copy_no for copy_no in copies if copy_no not in keep]
+
+        new_chunks: list[Chunk] = []
+        if to_add:
+            with tempfile.TemporaryFile(dir=self.settings.home) as tmp:
+                progress("Reading the file…")
+                self.get(logical, tmp)
+                next_copy = max(copies, default=-1) + 1
+                try:
+                    for t in to_add:
+                        progress(f"Copying to {self.accounts.get(t).label}…")
+                        plan = self._plan_on(t, node.size)
+                        try:
+                            pieces, _ = self._upload_pieces(tmp, plan, node.id, logical,
+                                                            node.size, next_copy)
+                        finally:
+                            self._release(plan)
+                        new_chunks += pieces
+                        next_copy += 1
+                except BaseException:
+                    self._delete_remote(new_chunks)
+                    raise
+
+        removed: list[Chunk] = []
+        try:
+            with self.catalog.connect() as db:
+                if self.catalog.get(db, node.id) is None:
+                    raise NotFound(f"'{logical}' was deleted meanwhile.")
+                for c in new_chunks:
+                    self.catalog.insert_chunk(db, c)
+                for copy_no in drop:
+                    removed += copies[copy_no]
+                    db.execute("DELETE FROM chunks WHERE node_id = ? AND copy = ?",
+                               (node.id, copy_no))
+        except BaseException:
+            self._delete_remote(new_chunks)
+            raise
+        self._delete_remote(removed)
         return self.stat(logical)
 
     def mv(self, src: str, dst: str) -> Entry:
@@ -393,6 +545,8 @@ class UnifiedDrive:
             files = sum(1 for nid in ids if not self.catalog.get(db, nid).is_dir)
             for nid in reversed(ids):  # children before parents
                 db.execute("DELETE FROM nodes WHERE id = ?", (nid,))
+                # Deleted on purpose: don't bring it back if an old account reconnects.
+                db.execute("DELETE FROM detached WHERE node_id = ?", (nid,))
         # Catalog first, then remote: the catalog never points at missing data.
         self._delete_remote(chunks)
         return files
@@ -403,16 +557,18 @@ class UnifiedDrive:
         drives = []
         for a in self.accounts.list():
             info = {"id": a.id, "label": a.label, "kind": a.kind, "enabled": a.enabled,
-                    "status": "ok", "total": None, "used": None, "free": None}
+                    "status": "ok", "message": "", "total": None, "used": None, "free": None}
             try:
                 q = self.accounts.backend(a.id).quota()
                 info.update(total=q.total, used=q.used,
                             free=None if q.total is None else q.free(self.settings.reserve_bytes))
+            except AuthExpired as exc:
+                info.update(status="auth_expired", message=str(exc))
             except UniDriveError as exc:
-                info["status"] = str(exc)
+                info.update(status="error", message=str(exc))
             except Exception:
                 log.warning("Quota lookup failed for %s", a.label, exc_info=True)
-                info["status"] = "unreachable"
+                info.update(status="unreachable", message="Could not reach this account right now.")
             drives.append(info)
 
         with self.catalog.connect() as db:
@@ -420,6 +576,15 @@ class UnifiedDrive:
                 "SELECT COALESCE(category, 'Other') AS category, COUNT(*) AS files,"
                 " SUM(size) AS bytes FROM nodes WHERE is_dir = 0"
                 " GROUP BY 1 ORDER BY bytes DESC")]
+            files_per_drive = {r[0]: r[1] for r in db.execute(
+                "SELECT account_id, COUNT(DISTINCT node_id) FROM chunks GROUP BY 1")}
+            # Files with no complete copy elsewhere (every copy touches this account).
+            only_here = {r[0]: r[1] for r in db.execute(
+                "SELECT c.account_id, COUNT(DISTINCT c.node_id) FROM chunks c"
+                " WHERE NOT EXISTS (SELECT 1 FROM chunks o WHERE o.node_id = c.node_id"
+                "   AND NOT EXISTS (SELECT 1 FROM chunks x WHERE x.node_id = o.node_id"
+                "     AND x.copy = o.copy AND x.account_id = c.account_id))"
+                " GROUP BY 1")}
             per_drive_rows = db.execute(
                 "SELECT c.account_id, COALESCE(n.category, 'Other') AS category,"
                 " SUM(c.size) AS bytes FROM chunks c JOIN nodes n ON n.id = c.node_id"
@@ -438,6 +603,8 @@ class UnifiedDrive:
         for d in drives:
             d["by_type"] = per_drive.get(d["id"], {})
             d["unidrive_bytes"] = sum(d["by_type"].values())
+            d["files"] = files_per_drive.get(d["id"], 0)
+            d["only_here"] = only_here.get(d["id"], 0)
 
         ok = [d for d in drives if d["status"] == "ok" and d["enabled"]]
         unlimited = any(d["total"] is None for d in ok)
@@ -457,7 +624,11 @@ class UnifiedDrive:
 
     # ------------------------------------------------------------ maintenance
     def drain(self, account: str, progress=lambda msg: None) -> int:
-        """Move every piece off `account` onto the other drives, then disable it."""
+        """Move every copy off `account` onto the other drives, then leave it paused.
+
+        A copy moves to an account that doesn't already hold another copy of the same file.
+        If there's no such account but the file has other copies, this copy is dropped.
+        """
         acct = self.accounts.get(account)
         self.accounts.set_enabled(acct.id, False)
         with self.catalog.connect() as db:
@@ -469,48 +640,40 @@ class UnifiedDrive:
                 if node is None:
                     continue
                 logical = paths.join(self.catalog.path_of(db, nid))
-                old = self.catalog.chunks_for(db, nid)
-            progress(f"Moving {logical}")
-            new_chunks, retired = [], []
-            for c in old:
-                if c.account_id != acct.id:
-                    new_chunks.append(c)
+                copies = self.catalog.copies_for(db, nid)
+            for copy_no, chunks in copies.items():
+                if not any(c.account_id == acct.id for c in chunks):
                     continue
+                progress(f"Moving {logical}")
+                others = {c.account_id for n, cs in copies.items() if n != copy_no for c in cs}
                 with tempfile.TemporaryFile(dir=self.settings.home) as tmp:
-                    w = _HashingWriter(tmp)
-                    self.accounts.backend(c.account_id).download(c.remote_id, w)
-                    if w.sha.hexdigest() != c.sha256:
-                        raise IntegrityError(f"A piece of '{logical}' is corrupted; not moved.")
-                    plan = [(aid, c.offset + off, ln) for aid, off, ln in self._plan(c.size)]
+                    self._download_copy(chunks, tmp, logical, node.size)
                     try:
-                        # Offsets in the plan are absolute; slice the temp file relative to c.
-                        pieces = []
-                        for aid, off, ln in plan:
-                            sl = FileSlice(tmp, off - c.offset, ln)
-                            sha = hashlib.sha256()
-                            while buf := sl.read(_HASH_BUF):
-                                sha.update(buf)
-                            sl.seek(0)
-                            props = {"ud_node": nid, "ud_off": str(off), "ud_len": str(ln),
-                                     "ud_sha": sha.hexdigest()}
-                            desc = json.dumps({"path": logical, "size": node.size})
-                            try:
-                                rid = self.accounts.backend(aid).upload(sl, ln, props, desc)
-                            except BaseException:
-                                self._delete_remote(pieces)
-                                raise
-                            pieces.append(Chunk(nid, -1, aid, rid, off, ln, sha.hexdigest()))
+                        plan = self._plan(node.size, exclude=others | {acct.id})
+                    except (InsufficientSpace, NoAccounts):
+                        if len(copies) > 1:
+                            progress(f"Other accounts already hold {logical}; dropping this copy")
+                            with self.catalog.connect() as db:
+                                db.execute("DELETE FROM chunks WHERE node_id = ? AND copy = ?",
+                                           (nid, copy_no))
+                            self._delete_remote(chunks)
+                            continue
+                        raise
+                    try:
+                        pieces, _ = self._upload_pieces(tmp, plan, nid, logical, node.size,
+                                                        copy_no)
                     finally:
-                        self._release([(aid, 0, ln) for aid, _, ln in plan])
-                new_chunks.extend(pieces)
-                retired.append(c)
-            new_chunks.sort(key=lambda c: c.offset)
-            with self.catalog.connect() as db:
-                db.execute("DELETE FROM chunks WHERE node_id = ?", (nid,))
-                for i, c in enumerate(new_chunks):
-                    self.catalog.insert_chunk(db, Chunk(nid, i, c.account_id, c.remote_id,
-                                                        c.offset, c.size, c.sha256))
-            self._delete_remote(retired)
+                        self._release(plan)
+                try:
+                    with self.catalog.connect() as db:
+                        db.execute("DELETE FROM chunks WHERE node_id = ? AND copy = ?",
+                                   (nid, copy_no))
+                        for c in pieces:
+                            self.catalog.insert_chunk(db, c)
+                except BaseException:
+                    self._delete_remote(pieces)
+                    raise
+                self._delete_remote(chunks)
             moved += 1
         return moved
 
@@ -527,54 +690,163 @@ class UnifiedDrive:
                 failed += 1
         return ok, failed
 
-    def rebuild(self) -> dict:
-        """Recover files that exist on the drives but are missing from the catalog."""
+    # -------------------------------------------------- disconnect / restore
+    def disconnect(self, account: str) -> dict:
+        """Stop using an account without moving or deleting anything.
+
+        Copies on the account are dropped from the catalog; files with another copy stay
+        available, the rest leave the file list. Nothing is deleted from any drive, so
+        reconnecting the same account later restores them (see `restore_detached`).
+        """
+        acct = self.accounts.get(account)
+        now = time.time()
+        files = unavailable = 0
+        with self.catalog.connect() as db:  # one transaction: all or nothing
+            node_ids = sorted({c.node_id for c in self.catalog.chunks_on_account(db, acct.id)})
+            for nid in node_ids:
+                node = self.catalog.get(db, nid)
+                copies = self.catalog.copies_for(db, nid)
+                gone = [n for n, cs in copies.items() if any(c.account_id == acct.id for c in cs)]
+                db.execute(
+                    "INSERT OR REPLACE INTO detached (kind, external_id, node_id, path, size,"
+                    " detached_at) VALUES (?, ?, ?, ?, ?, ?)",
+                    (acct.kind, acct.external_id, nid,
+                     paths.join(self.catalog.path_of(db, nid)), node.size, now))
+                db.executemany("DELETE FROM chunks WHERE node_id = ? AND copy = ?",
+                               [(nid, n) for n in gone])
+                files += 1
+                if len(gone) == len(copies):
+                    db.execute("DELETE FROM nodes WHERE id = ?", (nid,))
+                    unavailable += 1
+            db.execute("DELETE FROM accounts WHERE id = ?", (acct.id,))
+        self.accounts.forget_backend(acct.id)
+        return {"label": acct.label, "files": files, "unavailable": unavailable}
+
+    def restore_detached(self, account: str, progress=lambda msg: None) -> dict:
+        """After reconnecting an account, bring back the files it held when disconnected."""
+        acct = self.accounts.get(account)
         with self.catalog.connect() as db:
-            known = {r[0] for r in db.execute("SELECT DISTINCT node_id FROM chunks")}
+            wanted = {r["node_id"]: (r["path"], r["size"]) for r in db.execute(
+                "SELECT node_id, path, size FROM detached WHERE kind = ? AND external_id = ?",
+                (acct.kind, acct.external_id))}
+        if not wanted:
+            return {"restored": 0, "incomplete": 0}
+        progress(f"Restoring {len(wanted)} file(s) from {acct.label}…")
+        groups = self._scan_remote(wanted.keys())
+        restored = incomplete = 0
+        for nid, (path, size) in wanted.items():
+            complete = self._complete_copies(groups.get(nid, []), size)
+            with self.catalog.connect() as db:
+                node = self.catalog.get(db, nid)
+                if node is not None and not node.is_dir:
+                    # Still in UniDrive (it had another copy): re-attach the copies we lack.
+                    tracked = {(c.account_id, c.remote_id)
+                               for c in self.catalog.chunks_for(db, nid)}
+                    complete = [cp for cp in complete
+                                if not any((p[3], p[4]) in tracked for p in cp)]
+                    if node.size == size and complete:
+                        nxt = max(self.catalog.copies_for(db, nid), default=-1) + 1
+                        self._insert_copies(db, nid, complete, nxt)
+                        restored += 1
+                elif complete:
+                    self._recreate(db, nid, paths.split(path), size, complete)
+                    restored += 1
+                else:
+                    incomplete += 1
+                    continue
+                db.execute("DELETE FROM detached WHERE kind = ? AND external_id = ? AND"
+                           " node_id = ?", (acct.kind, acct.external_id, nid))
+        return {"restored": restored, "incomplete": incomplete}
+
+    def _scan_remote(self, only=None) -> dict[str, list[tuple[str, object]]]:
+        """Group every UniDrive piece on the connected drives by file (node) id."""
         groups: dict[str, list[tuple[str, object]]] = defaultdict(list)
         for a in self.accounts.list():
             for obj in self.accounts.backend(a.id).list_objects():
                 nid = obj.properties.get("ud_node", "")
-                if len(nid) == 32 and all(ch in "0123456789abcdef" for ch in nid):
+                if len(nid) == 32 and all(ch in "0123456789abcdef" for ch in nid) and (
+                        only is None or nid in only):
                     groups[nid].append((a.id, obj))
+        return groups
 
+    @staticmethod
+    def _complete_copies(items, size: int) -> list[list[tuple]]:
+        """Return the copies whose pieces exactly cover bytes 0..size, ordered by offset."""
+        by_copy: dict[str, list] = defaultdict(list)
+        for aid, o in items:
+            try:
+                by_copy[o.properties.get("ud_copy", "0")].append(
+                    (int(o.properties["ud_off"]), int(o.properties["ud_len"]),
+                     o.properties["ud_sha"], aid, o.remote_id))
+            except (ValueError, KeyError, TypeError):
+                continue
+        complete = []
+        for pieces in by_copy.values():
+            pieces.sort()
+            expected = 0
+            for off, ln, *_ in pieces:
+                if off != expected:
+                    break
+                expected += ln
+            if expected == size and size > 0:
+                complete.append(pieces)
+        return complete
+
+    def _insert_copies(self, db, nid: str, copies: list[list[tuple]], first_copy: int) -> None:
+        for k, pieces in enumerate(copies):
+            for i, (off, ln, sha, aid, rid) in enumerate(pieces):
+                self.catalog.insert_chunk(db, Chunk(nid, i, aid, rid, off, ln, sha,
+                                                    first_copy + k))
+
+    def _recreate(self, db, nid: str, parts: list[str], size: int,
+                  copies: list[list[tuple]]) -> None:
+        """Put a recovered file back at its old path (renamed if that name is taken)."""
+        parent = self.catalog.get(db, ROOT_ID)
+        for name in parts[:-1]:
+            child = self.catalog.child(db, parent.id, name)
+            if child is None:
+                child_id, now = uuid.uuid4().hex, time.time()
+                db.execute("INSERT INTO nodes (id, parent_id, name, is_dir, created_at,"
+                           " modified_at) VALUES (?, ?, ?, 1, ?, ?)",
+                           (child_id, parent.id, name, now, now))
+                child = self.catalog.get(db, child_id)
+            elif not child.is_dir:
+                raise NotADirectory(f"'{name}' is a file.")
+            parent = child
+        name = parts[-1]
+        while self.catalog.child(db, parent.id, name) is not None:
+            name = paths.validate_name(f"{name} (recovered)")
+        now = time.time()
+        db.execute(
+            "INSERT INTO nodes (id, parent_id, name, is_dir, size, sha256, mime, category,"
+            " created_at, modified_at) VALUES (?, ?, ?, 0, ?, NULL, ?, ?, ?, ?)",
+            (nid, parent.id, name, size, mime_for(name), category_for(name), now, now))
+        self._insert_copies(db, nid, copies, 0)
+
+    def rebuild(self) -> dict:
+        """Recover files that exist on the drives but are missing from the catalog."""
+        with self.catalog.connect() as db:
+            known = {r[0] for r in db.execute("SELECT DISTINCT node_id FROM chunks")}
         recovered = incomplete = 0
-        for nid, items in groups.items():
+        for nid, items in self._scan_remote().items():
             if nid in known:
                 continue
             try:
                 desc = json.loads(items[0][1].description)
                 parts = paths.split(str(desc["path"]))
                 size = int(desc["size"])
-                pieces = sorted(
-                    (int(o.properties["ud_off"]), int(o.properties["ud_len"]),
-                     o.properties["ud_sha"], aid, o.remote_id) for aid, o in items)
             except (ValueError, KeyError, TypeError, UniDriveError):
                 incomplete += 1
                 continue
-            expected = 0
-            for off, ln, *_ in pieces:
-                if off != expected:
-                    break
-                expected += ln
-            if not parts or expected != size:
+            complete = self._complete_copies(items, size)
+            if not parts or not complete:
                 incomplete += 1
                 continue
-            if len(parts) > 1:
-                self.mkdir(paths.join(parts[:-1]), parents=True)
-            with self.catalog.connect() as db:
-                parent = self._require_dir(db, parts[:-1])
-                name = parts[-1]
-                while self.catalog.child(db, parent.id, name) is not None:
-                    name = paths.validate_name(f"{name} (recovered)")
-                now = time.time()
-                whole = None  # whole-file hash is not stored remotely; pieces are verified
-                db.execute(
-                    "INSERT INTO nodes (id, parent_id, name, is_dir, size, sha256, mime, category,"
-                    " created_at, modified_at) VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?)",
-                    (nid, parent.id, name, size, whole, mime_for(name), category_for(name),
-                     now, now))
-                for i, (off, ln, sha, aid, rid) in enumerate(pieces):
-                    self.catalog.insert_chunk(db, Chunk(nid, i, aid, rid, off, ln, sha))
+            try:
+                with self.catalog.connect() as db:
+                    self._recreate(db, nid, parts, size, complete)
+            except UniDriveError:
+                incomplete += 1
+                continue
             recovered += 1
         return {"recovered": recovered, "incomplete": incomplete}

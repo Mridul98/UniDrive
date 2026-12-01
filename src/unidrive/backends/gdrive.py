@@ -12,6 +12,7 @@ import uuid
 from pathlib import Path
 from typing import BinaryIO, Iterator
 
+from google.auth.exceptions import GoogleAuthError, RefreshError
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
@@ -19,7 +20,7 @@ from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaIoBaseDownload, MediaIoBaseUpload
 
-from ..errors import ConfigError
+from ..errors import AuthExpired, ConfigError
 from .base import Quota, RemoteObject
 
 SCOPES = ["https://www.googleapis.com/auth/drive.file"]
@@ -36,18 +37,77 @@ def _check_id(value: str) -> str:
     return value
 
 
-def authorize(client_secret_path: Path) -> Credentials:
-    """Run the browser-based OAuth consent flow (with PKCE) for one Google account."""
+_AUTH_URI = "https://accounts.google.com/o/oauth2/auth"
+_TOKEN_URI = "https://oauth2.googleapis.com/token"
+_CLIENT_ID_RE = re.compile(r"^[0-9]{6,30}-[a-z0-9]{10,64}\.apps\.googleusercontent\.com$")
+_ALLOWED_CLIENT_KEYS = {"client_id", "client_secret", "project_id", "auth_uri", "token_uri",
+                        "auth_provider_x509_cert_url", "redirect_uris"}
+MAX_CLIENT_FILE_BYTES = 16 * 1024
+
+
+def validate_client_config(raw: bytes) -> dict:
+    """Validate a downloaded OAuth client file and return a sanitized copy.
+
+    The endpoints are pinned to Google's: the sign-in code is sent to `token_uri`,
+    so a tampered file must not be able to redirect it anywhere else.
+    """
+    bad = ConfigError("That file isn't a Google OAuth client file. In Google Cloud, create an "
+                      "OAuth client ID of type 'Desktop app' and download its JSON.")
+    if len(raw) > MAX_CLIENT_FILE_BYTES:
+        raise bad
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise bad from None
+    if not isinstance(data, dict):
+        raise bad
+    if "web" in data:
+        raise ConfigError("This is a 'Web application' client. UniDrive needs a 'Desktop app' "
+                          "OAuth client: create one under APIs & Services → Credentials.")
+    c = data.get("installed")
+    if set(data) != {"installed"} or not isinstance(c, dict):
+        raise bad
+    cid, secret = c.get("client_id"), c.get("client_secret")
+    if not (isinstance(cid, str) and _CLIENT_ID_RE.fullmatch(cid)
+            and isinstance(secret, str) and 10 <= len(secret) <= 200):
+        raise bad
+    if c.get("auth_uri", _AUTH_URI) != _AUTH_URI or c.get("token_uri", _TOKEN_URI) != _TOKEN_URI:
+        raise ConfigError("The client file points at non-Google sign-in servers; refusing it.")
+    clean = {k: v for k, v in c.items() if k in _ALLOWED_CLIENT_KEYS}
+    clean.update(auth_uri=_AUTH_URI, token_uri=_TOKEN_URI, redirect_uris=["http://localhost"])
+    return {"installed": clean}
+
+
+def load_client_config(client_secret_path: Path) -> dict:
     if not client_secret_path.exists():
-        raise ConfigError(
-            f"OAuth client file not found at {client_secret_path}. "
-            "See README: 'Google Cloud setup'.")
-    flow = InstalledAppFlow.from_client_secrets_file(
-        str(client_secret_path), scopes=SCOPES, autogenerate_code_verifier=True)
+        raise ConfigError("Google sign-in isn't set up yet: add your OAuth client file first "
+                          "(Accounts tab, or `unidrive account set-client FILE`).")
+    return validate_client_config(client_secret_path.read_bytes())
+
+
+def authorize(client_secret_path: Path, login_hint: str | None = None,
+              timeout_seconds: int | None = None) -> Credentials:
+    """Run the browser-based OAuth consent flow (with PKCE) for one Google account."""
+    flow = InstalledAppFlow.from_client_config(
+        load_client_config(client_secret_path), scopes=SCOPES, autogenerate_code_verifier=True)
+    extra = {"login_hint": login_hint} if login_hint else {}
     # Loopback redirect on an ephemeral port; prompt=consent guarantees a refresh token.
-    return flow.run_local_server(host="localhost", port=0, open_browser=True,
-                                 access_type="offline", prompt="consent",
-                                 authorization_prompt_message="Opening browser for Google sign-in...")
+    return flow.run_local_server(
+        host="localhost", port=0, open_browser=True, timeout_seconds=timeout_seconds,
+        access_type="offline", prompt="consent",
+        authorization_prompt_message="Opening browser for Google sign-in...",
+        success_message="UniDrive: sign-in complete. You can close this tab and return to UniDrive.",
+        **extra)
+
+
+def describe_error(exc: BaseException) -> str | None:
+    """A short, user-facing explanation for Google API / sign-in failures (else None)."""
+    if isinstance(exc, HttpError):
+        return f"Google Drive error ({exc.resp.status}): {exc.reason}"
+    if isinstance(exc, (GoogleAuthError,)) or type(exc).__module__.startswith(
+            ("oauthlib", "google_auth_oauthlib")):
+        return "Google sign-in was cancelled, denied or timed out. Please try again."
+    return None
 
 
 def credentials_to_json(creds: Credentials) -> str:
@@ -64,7 +124,10 @@ def credentials_from_json(blob: str) -> Credentials:
 
 def _service(creds: Credentials):
     if not creds.valid:
-        creds.refresh(Request())
+        try:
+            creds.refresh(Request())
+        except RefreshError as exc:
+            raise AuthExpired("Google sign-in expired or was revoked. Reconnect this account.") from exc
     # A fresh client per call: the underlying httplib2 transport is not thread-safe.
     return build("drive", "v3", credentials=creds, cache_discovery=False)
 

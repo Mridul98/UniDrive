@@ -9,6 +9,8 @@ const CATEGORIES = ["Images", "Videos", "Audio", "Documents", "Spreadsheets",
 const catVar = (c) => `var(--c-${(CATEGORIES.includes(c) ? c : "Other").toLowerCase()})`;
 
 let cwd = "/";
+let accountCount = null; // unknown until the first usage load
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ------------------------------------------------------------------ helpers
 function el(tag, props = {}, ...kids) {
@@ -103,14 +105,18 @@ function bindTip(node, title, detail) {
 }
 
 // ------------------------------------------------------------------ tabs
-document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => {
+const VIEWS = ["files", "storage", "accounts"];
+function showView(view) {
   document.querySelectorAll(".tabs button").forEach((x) =>
-    x.setAttribute("aria-selected", String(x === b)));
-  $("view-files").hidden = b.dataset.view !== "files";
-  $("view-storage").hidden = b.dataset.view !== "storage";
-  history.replaceState(null, "", b.dataset.view === "storage" ? "#storage" : "#");
-  if (b.dataset.view === "storage") loadUsage(true); else loadFiles();
-}));
+    x.setAttribute("aria-selected", String(x.dataset.view === view)));
+  for (const v of VIEWS) $("view-" + v).hidden = v !== view;
+  history.replaceState(null, "", view === "files" ? "#" : "#" + view);
+  if (view === "storage") loadUsage(true);
+  else if (view === "accounts") loadAccounts();
+  else loadFiles();
+}
+document.querySelectorAll(".tabs button").forEach((b) =>
+  b.addEventListener("click", () => showView(b.dataset.view)));
 
 // ------------------------------------------------------------------ files
 function renderCrumbs() {
@@ -132,6 +138,19 @@ function fileIcon(e) {
 
 function go(path) { cwd = path; loadFiles(); }
 
+function copyChips(e) {
+  const chips = e.copies.map((holders) => {
+    const text = holders.join(" + ");
+    const title = holders.length > 1 ? `Split across ${holders.join(" and ")}` : `Full copy on ${text}`;
+    return el("span", { class: "chip", text, title });
+  });
+  if (e.copies.length > 1) {
+    chips.push(el("span", { class: "copies", text: `${e.copies.length} copies`,
+      title: "If one account is unavailable, another copy is used" }));
+  }
+  return chips;
+}
+
 async function loadFiles() {
   renderCrumbs();
   try {
@@ -145,11 +164,12 @@ async function loadFiles() {
           el("span", { class: "swatch", style: { background: catVar(e.category) } }),
           document.createTextNode(e.category || "Other"));
       const where = el("td", { class: "col-where" },
-        ...(e.is_dir ? [el("span", { class: "muted", text: "—" })]
-          : e.locations.map((l) => el("span", { class: "chip", text: l, title: l }))));
+        ...(e.is_dir ? [el("span", { class: "muted", text: "—" })] : copyChips(e)));
       const acts = el("div", { class: "row-actions" });
-      if (!e.is_dir) acts.append(el("button", { class: "icon-btn", text: "Download",
-        onclick: () => download(e) }));
+      if (!e.is_dir) acts.append(
+        el("button", { class: "icon-btn", text: "Download", onclick: () => download(e) }),
+        el("button", { class: "icon-btn", text: "Locations", title: "Choose which accounts keep this file",
+          onclick: () => editLocations(e) }));
       acts.append(
         el("button", { class: "icon-btn", text: "Rename", onclick: () => rename(e) }),
         el("button", { class: "icon-btn", text: "Move", onclick: () => move(e) }),
@@ -163,7 +183,9 @@ async function loadFiles() {
         el("td", {}, acts));
     });
     $("file-rows").replaceChildren(...rows);
-    $("empty").hidden = rows.length > 0;
+    const noAccounts = rows.length === 0 && cwd === "/" && accountCount === 0;
+    $("no-accounts").hidden = !noAccounts;
+    $("empty").hidden = rows.length > 0 || noAccounts;
   } catch (err) {
     if (err.status === 404 && cwd !== "/") { cwd = "/"; return loadFiles(); }
     toast(err.message, true);
@@ -221,6 +243,7 @@ function uploadOne(file, dir, overwrite, item) {
     const fd = new FormData();
     fd.append("dir", dir);
     fd.append("overwrite", overwrite ? "true" : "false");
+    fd.append("targets", (saveTo || []).join(","));
     fd.append("file", file, file.name);
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/upload");
@@ -263,7 +286,7 @@ async function uploadFiles(fileList) {
         res = await uploadOne(file, dir, true, item);
       }
       bar.style.width = "100%";
-      state.textContent = "Saved to " + res.locations.join(" + ");
+      state.textContent = "Saved to " + res.copies.map((c) => c.join(" + ")).join(" and ");
       setTimeout(() => li.remove(), 6000);
     } catch (err) {
       li.classList.add("err");
@@ -304,6 +327,10 @@ async function loadUsage(full = false) {
   }
   const p = u.pool;
   const unlimited = p.total == null;
+  const firstLoad = accountCount === null;
+  accountCount = u.drives.length;
+  updateSaveToLabel(u.drives);
+  if (firstLoad && !$("view-files").hidden) loadFiles();
   $("pool-text").textContent = u.drives.length === 0 ? "No drives connected"
     : unlimited ? `${fmtBytes(p.used)} used · unlimited`
       : `${fmtBytes(p.used)} of ${fmtBytes(p.total)} used · ${fmtBytes(p.free)} free across ${u.drives.length} drive${u.drives.length === 1 ? "" : "s"}`;
@@ -354,7 +381,8 @@ async function loadUsage(full = false) {
   $("drives").replaceChildren(...(u.drives.length ? u.drives.map((d) => {
     const badges = [el("span", { class: "badge", text: d.kind === "gdrive" ? "Google Drive" : "Simulated" })];
     if (!d.enabled) badges.push(el("span", { class: "badge", text: "Paused" }));
-    if (d.status !== "ok") badges.push(el("span", { class: "badge warn", text: "⚠ " + d.status }));
+    if (d.status !== "ok") badges.push(el("span", { class: "badge warn",
+      text: d.status === "auth_expired" ? "⚠ Sign-in expired" : "⚠ Unreachable" }));
     const meta = d.total == null
       ? (d.used == null ? "Usage unavailable" : `${fmtBytes(d.used)} used · unlimited`)
       : `${fmtBytes(d.used)} of ${fmtBytes(d.total)} used · ${fmtBytes(d.free)} free for UniDrive`;
@@ -380,10 +408,267 @@ async function loadUsage(full = false) {
         el("div", { class: "drive-name" }, el("span", { text: d.label }), ...badges),
         el("div", { class: "drive-meta", text: meta })),
       stack);
-  }) : [el("p", { class: "muted", text: "No drives connected. Run `unidrive account add-google`." })]));
+  }) : [el("p", { class: "muted", text: "No accounts connected yet. Open the Accounts tab to connect one." })]));
+}
+
+// ------------------------------------------------------------------ placement
+// null = automatic; otherwise the account ids that get a full copy of each new upload.
+let saveTo = null;
+try { saveTo = JSON.parse(localStorage.getItem("unidrive.saveTo") || "null"); } catch (_) { saveTo = null; }
+
+async function fetchAccounts() {
+  const data = await api("GET", "/api/accounts");
+  return data.accounts;
+}
+
+function updateSaveToLabel(accounts) {
+  if (saveTo && accounts) {
+    const known = new Set(accounts.filter((a) => a.enabled).map((a) => a.id));
+    saveTo = saveTo.filter((id) => known.has(id));
+    if (saveTo.length === 0) saveTo = null;
+  }
+  const byId = Object.fromEntries((accounts || []).map((a) => [a.id, a.label]));
+  $("saveto-label").textContent = !saveTo ? "Automatic"
+    : saveTo.length === 1 ? (byId[saveTo[0]] || "1 account") : `${saveTo.length} accounts (copies)`;
+  try { localStorage.setItem("unidrive.saveTo", JSON.stringify(saveTo)); } catch (_) { /* optional */ }
+}
+
+// Opens the placement dialog. Resolves to null (cancelled), "auto", or a list of account ids.
+function choosePlacement({ title, message = "", accounts, selected, allowAuto, need = 0, note = "" }) {
+  const d = $("place-dialog"), list = $("place-list");
+  $("place-title").textContent = title;
+  $("place-msg").textContent = message;
+  $("place-msg").hidden = !message;
+  $("place-auto-row").hidden = !allowAuto;
+  $("place-pick-row").hidden = !allowAuto;
+  list.classList.toggle("flush", !allowAuto);
+  const pick = !allowAuto || selected !== null;
+  $("place-auto").checked = !pick;
+  $("place-pick").checked = pick;
+
+  const boxes = accounts.map((a) => {
+    const usable = a.enabled && a.status === "ok";
+    const fits = a.free == null || a.free >= need || (selected || []).includes(a.id);
+    const box = el("input", { type: "checkbox", value: a.id });
+    box.checked = (selected || []).includes(a.id);
+    box.disabled = !usable && !box.checked;
+    const why = !a.enabled ? "paused" : a.status !== "ok" ? "unavailable"
+      : a.free == null ? "unlimited" : `${fmtBytes(a.free)} free` + (fits ? "" : " · too small");
+    const row = el("label", { class: usable ? "" : "disabled" }, box,
+      el("span", { class: "acct-name", text: a.label, title: a.label }),
+      el("span", { class: "free", text: why }));
+    return box;
+  });
+  list.replaceChildren(...boxes.map((b) => b.parentNode));
+
+  const refresh = () => {
+    const isPick = $("place-pick").checked;
+    list.classList.toggle("off", !isPick);
+    const n = boxes.filter((b) => b.checked).length;
+    const noteEl = $("place-note");
+    if (isPick && n === 0) { noteEl.textContent = "Tick at least one account."; noteEl.className = "place-note warn"; }
+    else if (isPick && n > 1) { noteEl.textContent = `${n} full copies will be kept${need ? ` (uses ${fmtBytes(need * n)} in total)` : ""}.`; noteEl.className = "place-note muted"; }
+    else { noteEl.textContent = note; noteEl.className = "place-note muted"; }
+    $("place-ok").disabled = isPick && n === 0;
+  };
+  for (const b of boxes) b.addEventListener("change", refresh);
+  $("place-auto").onchange = refresh;
+  $("place-pick").onchange = refresh;
+  refresh();
+
+  d.returnValue = "";
+  d.showModal();
+  return new Promise((resolve) => {
+    d.addEventListener("close", () => {
+      if (d.returnValue !== "ok") return resolve(null);
+      if (!$("place-pick").checked) return resolve("auto");
+      resolve(boxes.filter((b) => b.checked).map((b) => b.value));
+    }, { once: true });
+  });
+}
+
+$("btn-saveto").addEventListener("click", async () => {
+  let accounts;
+  try { accounts = await fetchAccounts(); } catch (err) { return toast(err.message, true); }
+  if (accounts.length === 0) return showView("accounts");
+  const choice = await choosePlacement({ title: "Where should new uploads go?", accounts,
+    selected: saveTo, allowAuto: true });
+  if (choice === null) return;
+  saveTo = choice === "auto" ? null : choice;
+  updateSaveToLabel(accounts);
+  toast(saveTo ? "New uploads will be saved to the chosen account(s)" : "New uploads are placed automatically");
+});
+
+async function editLocations(e) {
+  let accounts;
+  try { accounts = await fetchAccounts(); } catch (err) { return toast(err.message, true); }
+  const byLabel = Object.fromEntries(accounts.map((a) => [a.label, a.id]));
+  const whole = e.copies.filter((c) => c.length === 1).map((c) => byLabel[c[0]]).filter(Boolean);
+  const split = e.copies.filter((c) => c.length > 1);
+  const choice = await choosePlacement({
+    title: `Where should “${e.name}” be kept?`, accounts, selected: whole, allowAuto: false,
+    need: e.size,
+    message: `${fmtBytes(e.size)} · tick an account to keep a full copy there, untick to remove its copy.`,
+    note: split.length ? `Currently split across ${split[0].join(" + ")}. Saving stores a full copy on each ticked account instead.` : "",
+  });
+  if (!choice) return;
+  const same = !split.length && choice.length === whole.length && choice.every((id) => whole.includes(id));
+  if (same) return;
+  await runFileJob(() => api("POST", "/api/locations", { path: e.path, account_ids: choice }),
+    `Updated where “${e.name}” is kept`);
+}
+
+async function runFileJob(start, okMsg) {
+  try {
+    let job = await start();
+    toast(job.message || "Working…");
+    while (job.status === "running") {
+      await sleep(1200);
+      job = await api("GET", "/api/jobs/" + job.id);
+      if (job.status === "running" && job.message) toast(job.message);
+    }
+    if (job.status === "done") toast(okMsg); else toast(job.message || "Something went wrong.", true);
+  } catch (err) { toast(err.message, true); }
+  loadFiles(); loadUsage();
+}
+
+// ------------------------------------------------------------------ accounts
+$("btn-goto-accounts").addEventListener("click", () => showView("accounts"));
+
+
+
+function showJob(text, isErr = false) {
+  const j = $("job");
+  j.hidden = !text;
+  j.classList.toggle("err", isErr);
+  $("job-text").textContent = text || "";
+}
+
+async function runJob(start, labels) {
+  // Start a background task, then follow it until it finishes.
+  $("btn-connect").disabled = true;
+  try {
+    let job = await start();
+    showJob(labels.running);
+    while (job.status === "running") {
+      await sleep(1500);
+      job = await api("GET", "/api/jobs/" + job.id);
+      if (job.status === "running" && job.message) showJob(job.message);
+    }
+    if (job.status === "done") { showJob(""); toast(labels.done(job.result)); }
+    else showJob(job.message || "Something went wrong.", true);
+  } catch (err) {
+    showJob(err.message, true);
+  } finally {
+    $("btn-connect").disabled = false;
+    loadAccounts(); loadUsage();
+  }
+}
+
+function connect(accountId = null) {
+  return runJob(
+    () => api("POST", "/api/accounts/google", { account_id: accountId }),
+    { running: "A Google sign-in tab has opened. Choose the account and approve access there…",
+      done: (r) => `Connected ${r.label}` + (r.restored ? ` · restored ${r.restored} file(s)` : "") });
+}
+
+$("btn-connect").addEventListener("click", () => connect());
+
+$("client-input").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  const fd = new FormData();
+  fd.append("file", file, "client.json");
+  try {
+    const res = await fetch("/api/setup/client", { method: "POST", body: fd,
+      headers: { "X-UniDrive-Token": TOKEN } });
+    if (!res.ok) throw await apiError(res);
+    toast("Google sign-in is set up. Now connect your accounts.");
+  } catch (err) { toast(err.message, true); }
+  loadAccounts();
+});
+
+function statusOf(a) {
+  if (!a.enabled) return el("span", { class: "status paused", text: "⏸ Paused" });
+  if (a.status === "ok") return el("span", { class: "status ok", text: "✓ Connected" });
+  if (a.status === "auth_expired") return el("span", { class: "status bad", text: "⚠ Sign-in expired" });
+  return el("span", { class: "status bad", text: "⚠ " + (a.message || "Unreachable") });
+}
+
+async function removeAccount(a) {
+  // Disconnect only: nothing is moved, and nothing is deleted from the Google account.
+  let message = "UniDrive will stop using this account. Nothing in the account is changed.";
+  if (a.files > 0) {
+    const n = (x) => `${x} file${x === 1 ? "" : "s"}`;
+    message = `${n(a.files)} stored here will stay in the account; nothing is deleted. `;
+    message += a.only_here > 0
+      ? `${n(a.only_here)} only stored here will disappear from UniDrive until you reconnect this account.`
+      : "Every one of them has a copy on another account, so they stay available.";
+  }
+  const ok = await ask({ title: `Disconnect ${a.label}?`, message, ok: "Disconnect", danger: true });
+  if (!ok) return;
+  try {
+    const r = await api("POST", `/api/accounts/${a.id}/remove`);
+    toast(`Disconnected ${r.label}` + (r.unavailable ? ` · reconnect it to get ${r.unavailable} file(s) back` : ""));
+  } catch (err) { toast(err.message, true); }
+  loadAccounts(); loadUsage(); loadFiles();
+}
+
+async function setPaused(a, paused) {
+  try {
+    await api("POST", `/api/accounts/${a.id}/${paused ? "pause" : "resume"}`);
+    toast(paused ? `Paused ${a.label}: no new files will go there` : `Resumed ${a.label}`);
+  } catch (err) { toast(err.message, true); }
+  loadAccounts(); loadUsage();
+}
+
+async function loadAccounts() {
+  let data;
+  try { data = await api("GET", "/api/accounts"); } catch (err) { toast(err.message, true); return; }
+  $("setup").hidden = data.client_configured;
+  $("accounts-panel").hidden = !data.client_configured && data.accounts.length === 0;
+  const n = data.accounts.length, p = data.pool;
+  $("accounts-sub").textContent = n === 0 ? "No accounts yet. Connect one to start using UniDrive."
+    : `${n} account${n === 1 ? "" : "s"} · ${p.free == null ? "unlimited" : fmtBytes(p.free) + " free"} in total`;
+
+  $("accounts").replaceChildren(...data.accounts.map((a) => {
+    const actions = el("div", { class: "acct-actions" });
+    if (a.kind === "gdrive" && a.status !== "ok") {
+      actions.append(el("button", { class: "btn primary", text: "Reconnect", onclick: () => connect(a.id) }));
+    } else if (a.kind === "gdrive") {
+      actions.append(el("button", { class: "btn", text: "Reconnect", title: "Sign in again",
+        onclick: () => connect(a.id) }));
+    }
+    actions.append(
+      el("button", { class: "btn", text: a.enabled ? "Pause" : "Resume",
+        title: a.enabled ? "Stop putting new files on this account" : "Use this account again",
+        onclick: () => setPaused(a, a.enabled) }),
+      el("button", { class: "btn danger", text: "Disconnect", onclick: () => removeAccount(a) }));
+
+    const meta = a.total == null
+      ? (a.used == null ? (a.message || "Space unavailable") : `${fmtBytes(a.used)} used · unlimited`)
+      : `${fmtBytes(a.used)} of ${fmtBytes(a.total)} used · ${fmtBytes(a.free)} free for UniDrive`;
+    const files = `${a.files} file${a.files === 1 ? "" : "s"} (${fmtBytes(a.unidrive_bytes)}) in UniDrive`;
+    const meter = el("div", { class: "acct-meter", role: "img", "aria-label": meta });
+    if (a.total) {
+      meter.append(
+        el("div", { class: "uni", style: { width: (a.unidrive_bytes / a.total) * 100 + "%" } }),
+        el("div", { class: "oth", style: { width: (Math.max(0, a.used - a.unidrive_bytes) / a.total) * 100 + "%" } }));
+    }
+    return el("div", { class: "acct" + (a.enabled ? "" : " paused") },
+      el("div", { class: "avatar", text: (a.label[0] || "?").toUpperCase(), "aria-hidden": "true" }),
+      el("div", { class: "acct-title" }, el("span", { class: "email", text: a.label, title: a.label }),
+        el("span", { class: "badge", text: a.kind === "gdrive" ? "Google Drive" : "Simulated" }),
+        statusOf(a)),
+      actions,
+      el("div", { class: "acct-meta", text: `${meta} · ${files}` }),
+      meter);
+  }));
 }
 
 // ------------------------------------------------------------------ boot
-if (location.hash === "#storage") document.querySelector('.tabs [data-view="storage"]').click();
+const startView = location.hash.slice(1);
+if (VIEWS.includes(startView) && startView !== "files") showView(startView);
 else loadFiles();
 loadUsage();
