@@ -20,6 +20,8 @@ import threading
 import time
 import uuid
 from collections import defaultdict
+from contextlib import contextmanager
+from functools import wraps
 from dataclasses import asdict, dataclass, field
 from typing import BinaryIO
 
@@ -108,6 +110,20 @@ class _HashingWriter(io.RawIOBase):
         return self._out.write(b)
 
 
+def _maintenance(fn):
+    """Mark a long catalog+drive operation so a background sync doesn't interleave with it."""
+    @wraps(fn)
+    def wrapper(self, *a, **kw):
+        with self._maint():
+            return fn(self, *a, **kw)
+    return wrapper
+
+
+_NODE_ID_CHARS = frozenset("0123456789abcdef")
+_DEFER_SECONDS = 300      # wait this long before treating a same-path clash as a real conflict
+_PRUNE_GUARD = 20         # never drop this many files (and over half) from one drive in one sync
+
+
 class UnifiedDrive:
     def __init__(self, settings: Settings):
         settings.ensure_home()
@@ -116,6 +132,43 @@ class UnifiedDrive:
         self.accounts = AccountRegistry(self.catalog, settings)
         self._plan_lock = threading.Lock()
         self._inflight: dict[str, int] = defaultdict(int)  # bytes reserved by running uploads
+        # Bookkeeping so sync() never races a local write (see sync()).
+        self._guard = threading.Lock()
+        self._sync_lock = threading.Lock()
+        self._busy: set[str] = set()              # node ids being uploaded right now
+        self._touched: dict[str, float] = {}      # node id -> monotonic time of last local write
+        self._active_maint = 0
+        self._maint_epoch = 0
+        self._deferred: dict[str, float] = {}     # node id -> first time its path was taken
+
+    @contextmanager
+    def _maint(self):
+        with self._guard:
+            self._active_maint += 1
+            self._maint_epoch += 1
+        try:
+            yield
+        finally:
+            with self._guard:
+                self._active_maint -= 1
+                self._maint_epoch += 1
+
+    def _begin_node(self, *ids: str) -> None:
+        with self._guard:
+            self._busy.update(ids)
+            now = time.monotonic()
+            for i in ids:
+                self._touched[i] = now
+
+    def _end_node(self, *ids: str) -> None:
+        with self._guard:
+            self._busy.difference_update(ids)
+            now = time.monotonic()
+            for i in ids:
+                self._touched[i] = now
+            if len(self._touched) > 5000:  # only recent entries matter to a running sync
+                cutoff = now - 3600
+                self._touched = {k: v for k, v in self._touched.items() if v >= cutoff}
 
     # ------------------------------------------------------------------ helpers
     def _resolve(self, db, parts: list[str]) -> Node | None:
@@ -238,7 +291,7 @@ class UnifiedDrive:
                 self._inflight[aid] -= length
 
     def _upload_pieces(self, src: BinaryIO, plan, node_id: str, logical_path: str,
-                       size: int, copy: int = 0) -> tuple[list[Chunk], str]:
+                       size: int, copy: int = 0, pts: float = 0.0) -> tuple[list[Chunk], str]:
         """Upload each planned slice of `src`. On failure, removes what was uploaded."""
         whole = hashlib.sha256()
         uploaded: list[Chunk] = []
@@ -255,7 +308,7 @@ class UnifiedDrive:
                 # them may belong to another member of the pool.
                 props = {"ud_node": node_id, "ud_copy": str(copy), "ud_off": str(off),
                          "ud_len": str(length), "ud_enc": "1"}
-                description = self._piece_description(master, logical_path, size, sha)
+                description = self._piece_description(master, logical_path, size, sha, pts)
                 reader = crypto.EncryptingReader(sl, length, master)
                 rid = self.accounts.backend(aid).upload(reader, reader.size, props, description)
                 uploaded.append(Chunk(node_id, idx, aid, rid, off, length, sha, copy, 1))
@@ -265,9 +318,12 @@ class UnifiedDrive:
         return uploaded, whole.hexdigest()
 
     @staticmethod
-    def _piece_description(master: bytes, logical_path: str, size: int, sha: str) -> str:
+    def _piece_description(master: bytes, logical_path: str, size: int, sha: str,
+                           pts: float = 0.0) -> str:
+        # `pts` = when this path was last set; lets other computers tell a newer
+        # rename from an older one when they sync.
         return crypto.encrypt_text(master, json.dumps(
-            {"path": logical_path, "size": size, "sha": sha}))
+            {"path": logical_path, "size": size, "sha": sha, "pts": pts}))
 
     @staticmethod
     def _piece_meta(master: bytes, aid: str, obj) -> dict | None:
@@ -279,6 +335,7 @@ class UnifiedDrive:
                     "copy": props.get("ud_copy", "0"), "off": int(props["ud_off"]),
                     "len": int(props["ud_len"]), "sha": str(desc.get("sha") or props["ud_sha"]),
                     "enc": 1 if props.get("ud_enc") == "1" else 0,
+                    "pts": float(desc.get("pts") or 0.0),
                     "aid": aid, "rid": obj.remote_id}
         except (ValueError, KeyError, TypeError, UniDriveError):
             return None
@@ -380,6 +437,15 @@ class UnifiedDrive:
 
     def put(self, dest: str, src: BinaryIO, size: int, overwrite: bool = False,
             targets: list[str] | None = None) -> Entry:
+        node_id = uuid.uuid4().hex
+        self._begin_node(node_id)
+        try:
+            return self._put(node_id, dest, src, size, overwrite, targets)
+        finally:
+            self._end_node(node_id)
+
+    def _put(self, node_id: str, dest: str, src: BinaryIO, size: int, overwrite: bool,
+             targets: list[str] | None) -> Entry:
         """Store `size` bytes from seekable `src` at logical path `dest`.
 
         `targets=None` places the file automatically. Otherwise it is a list of account
@@ -399,7 +465,7 @@ class UnifiedDrive:
             if existing and not overwrite:
                 raise AlreadyExists(f"'{logical}' already exists.")
 
-        node_id = uuid.uuid4().hex
+        pts = time.time()
         if targets:
             plans: list = []
             try:
@@ -415,7 +481,8 @@ class UnifiedDrive:
         sha = hashlib.sha256(b"").hexdigest()
         try:
             for copy_no, plan in enumerate(plans):
-                pieces, sha = self._upload_pieces(src, plan, node_id, logical, size, copy_no)
+                pieces, sha = self._upload_pieces(src, plan, node_id, logical, size, copy_no,
+                                                  pts)
                 chunks += pieces
         except BaseException:
             self._delete_remote(chunks)
@@ -432,23 +499,27 @@ class UnifiedDrive:
                 if existing and (existing.is_dir or not overwrite):
                     raise AlreadyExists(f"'{logical}' was created by someone else meanwhile.")
                 if existing:
+                    self._begin_node(existing.id)  # its pieces linger until deleted below
                     old_chunks = self.catalog.chunks_for(db, existing.id)
                     db.execute("DELETE FROM nodes WHERE id = ?", (existing.id,))
                     db.execute("DELETE FROM detached WHERE node_id = ?", (existing.id,))
                 now = time.time()
                 db.execute(
                     "INSERT INTO nodes (id, parent_id, name, is_dir, size, sha256, mime, category,"
-                    " created_at, modified_at) VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?)",
+                    " created_at, modified_at, path_ts) VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)",
                     (node_id, parent.id, parts[-1], size, sha, mime_for(parts[-1]),
-                     category_for(parts[-1]), now, now))
+                     category_for(parts[-1]), now, now, pts))
                 for c in chunks:
                     self.catalog.insert_chunk(db, c)
         except BaseException:
             self._delete_remote(chunks)
             raise
         self._delete_remote(old_chunks)
+        if old_chunks:
+            self._end_node(old_chunks[0].node_id)
         return self.stat(logical)
 
+    @_maintenance
     def set_locations(self, path: str, accounts: list[str],
                       progress=lambda msg: None) -> Entry:
         """Keep exactly one full copy of the file on each of `accounts` (ids or labels).
@@ -490,7 +561,8 @@ class UnifiedDrive:
                         plan = self._plan_on(t, node.size)
                         try:
                             pieces, _ = self._upload_pieces(tmp, plan, node.id, logical,
-                                                            node.size, next_copy)
+                                                            node.size, next_copy,
+                                                            node.path_ts)
                         finally:
                             self._release(plan)
                         new_chunks += pieces
@@ -516,6 +588,7 @@ class UnifiedDrive:
         self._delete_remote(removed)
         return self.stat(logical)
 
+    @_maintenance
     def mv(self, src: str, dst: str) -> Entry:
         s_parts, d_parts = paths.split(src), paths.split(dst)
         if not s_parts:
@@ -540,20 +613,22 @@ class UnifiedDrive:
                 if cur.id == node.id:
                     raise InvalidPath("A folder cannot be moved inside itself.")
                 cur = self.catalog.get(db, cur.parent_id) if cur.parent_id else None
+            pts = time.time()
             db.execute(
                 "UPDATE nodes SET parent_id = ?, name = ?, modified_at = ?,"
                 " mime = CASE is_dir WHEN 1 THEN NULL ELSE ? END,"
                 " category = CASE is_dir WHEN 1 THEN NULL ELSE ? END WHERE id = ?",
-                (new_parent.id, new_name, time.time(), mime_for(new_name),
+                (new_parent.id, new_name, pts, mime_for(new_name),
                  category_for(new_name), node.id))
             moved = []
             master = secrets.master_key()
             for nid in self.catalog.subtree_ids(db, node.id):
+                db.execute("UPDATE nodes SET path_ts = ? WHERE id = ?", (pts, nid))
                 new_path = paths.join(self.catalog.path_of(db, nid))
                 size = self.catalog.get(db, nid).size
                 for c in self.catalog.chunks_for(db, nid):
-                    desc = (self._piece_description(master, new_path, size, c.sha256) if c.enc
-                            else json.dumps({"path": new_path, "size": size}))
+                    desc = (self._piece_description(master, new_path, size, c.sha256, pts)
+                            if c.enc else json.dumps({"path": new_path, "size": size}))
                     moved.append((c, desc))
         # Best effort: keep remote recovery metadata in sync with the new path.
         for c, desc in moved:
@@ -563,6 +638,7 @@ class UnifiedDrive:
                 log.warning("Could not update recovery metadata after move", exc_info=True)
         return self.stat(paths.join(d_parts))
 
+    @_maintenance
     def rm(self, path: str, recursive: bool = False) -> int:
         """Delete a file or folder. Returns the number of files removed."""
         parts = paths.split(path)
@@ -656,6 +732,7 @@ class UnifiedDrive:
         }
 
     # ------------------------------------------------------------ maintenance
+    @_maintenance
     def drain(self, account: str, progress=lambda msg: None) -> int:
         """Move every copy off `account` onto the other drives, then leave it paused.
 
@@ -694,7 +771,7 @@ class UnifiedDrive:
                         raise
                     try:
                         pieces, _ = self._upload_pieces(tmp, plan, nid, logical, node.size,
-                                                        copy_no)
+                                                        copy_no, node.path_ts)
                     finally:
                         self._release(plan)
                 try:
@@ -724,6 +801,7 @@ class UnifiedDrive:
         return ok, failed
 
     # -------------------------------------------------- disconnect / restore
+    @_maintenance
     def disconnect(self, account: str) -> dict:
         """Stop using an account without moving or deleting anything.
 
@@ -755,6 +833,7 @@ class UnifiedDrive:
         self.accounts.forget_backend(acct.id)
         return {"label": acct.label, "files": files, "unavailable": unavailable}
 
+    @_maintenance
     def restore_detached(self, account: str, progress=lambda msg: None) -> dict:
         """After reconnecting an account, bring back the files it held when disconnected."""
         acct = self.accounts.get(account)
@@ -830,11 +909,10 @@ class UnifiedDrive:
                 self.catalog.insert_chunk(db, Chunk(nid, i, aid, rid, off, ln, sha,
                                                     first_copy + k, enc))
 
-    def _recreate(self, db, nid: str, parts: list[str], size: int,
-                  copies: list[list[tuple]]) -> None:
-        """Put a recovered file back at its old path (renamed if that name is taken)."""
+    def _ensure_dirs(self, db, parts: list[str]) -> Node:
+        """Return the folder at `parts`, creating any that are missing."""
         parent = self.catalog.get(db, ROOT_ID)
-        for name in parts[:-1]:
+        for name in parts:
             child = self.catalog.child(db, parent.id, name)
             if child is None:
                 child_id, now = uuid.uuid4().hex, time.time()
@@ -845,16 +923,29 @@ class UnifiedDrive:
             elif not child.is_dir:
                 raise NotADirectory(f"'{name}' is a file.")
             parent = child
-        name = parts[-1]
-        while self.catalog.child(db, parent.id, name) is not None:
-            name = paths.validate_name(f"{name} (recovered)")
+        return parent
+
+    def _free_name(self, db, parent: Node, name: str, suffix: str,
+                   own_id: str | None = None) -> str:
+        while (other := self.catalog.child(db, parent.id, name)) is not None and (
+                other.id != own_id):
+            name = paths.validate_name(f"{name} ({suffix})")
+        return name
+
+    def _recreate(self, db, nid: str, parts: list[str], size: int,
+                  copies: list[list[tuple]], pts: float = 0.0,
+                  suffix: str = "recovered") -> None:
+        """Put a recovered file back at its old path (renamed if that name is taken)."""
+        parent = self._ensure_dirs(db, parts[:-1])
+        name = self._free_name(db, parent, parts[-1], suffix)
         now = time.time()
         db.execute(
             "INSERT INTO nodes (id, parent_id, name, is_dir, size, sha256, mime, category,"
-            " created_at, modified_at) VALUES (?, ?, ?, 0, ?, NULL, ?, ?, ?, ?)",
-            (nid, parent.id, name, size, mime_for(name), category_for(name), now, now))
+            " created_at, modified_at, path_ts) VALUES (?, ?, ?, 0, ?, NULL, ?, ?, ?, ?, ?)",
+            (nid, parent.id, name, size, mime_for(name), category_for(name), now, now, pts))
         self._insert_copies(db, nid, copies, 0)
 
+    @_maintenance
     def rebuild(self) -> dict:
         """Recover files that exist on the drives but are missing from the catalog."""
         with self.catalog.connect() as db:
@@ -875,9 +966,181 @@ class UnifiedDrive:
                 continue
             try:
                 with self.catalog.connect() as db:
-                    self._recreate(db, nid, parts, size, complete)
+                    self._recreate(db, nid, parts, size, complete,
+                                   max(m["pts"] for m in items))
             except UniDriveError:
                 incomplete += 1
                 continue
             recovered += 1
         return {"recovered": recovered, "incomplete": incomplete}
+
+    # ------------------------------------------------------------------- sync
+    def sync(self, progress=lambda msg: None) -> dict:
+        """Make this computer's file list match what is stored on the drives.
+
+        The drives are the source of truth: every piece carries its (encrypted) path, so
+        files uploaded, renamed, moved or deleted from another computer show up here.
+        Nothing is ever deleted from a drive by a sync; it only changes the local file list
+        (and re-pushes a newer local rename that never reached the drives).
+        """
+        if not self._sync_lock.acquire(blocking=False):
+            return {"skipped": "A sync is already running."}
+        try:
+            return self._sync(progress)
+        finally:
+            self._sync_lock.release()
+
+    def _scan_all(self, progress) -> tuple[dict[str, list[dict]], dict[str, set[str]],
+                                           list[str], int]:
+        """List every drive. Returns (pieces by file, object ids per drive, unreachable
+        drive labels, number of UniDrive pieces that couldn't be decrypted)."""
+        master = secrets.master_key()
+        groups: dict[str, list[dict]] = defaultdict(list)
+        listed: dict[str, set[str]] = {}
+        unreachable: list[str] = []
+        unreadable = 0
+        for a in self.accounts.list():
+            progress(f"Reading {a.label}…")
+            ids: set[str] = set()
+            try:
+                for obj in self.accounts.backend(a.id).list_objects():
+                    ids.add(obj.remote_id)
+                    nid = obj.properties.get("ud_node", "")
+                    if len(nid) != 32 or not set(nid) <= _NODE_ID_CHARS:
+                        continue
+                    meta = self._piece_meta(master, a.id, obj)
+                    if meta is None:
+                        unreadable += 1
+                    else:
+                        groups[nid].append(meta)
+            except Exception:
+                log.warning("Sync: could not read account %s", a.label, exc_info=True)
+                unreachable.append(a.label)
+                continue
+            listed[a.id] = ids
+        return groups, listed, unreachable, unreadable
+
+    def _sync(self, progress) -> dict:
+        with self._guard:
+            epoch = self._maint_epoch
+            started = time.monotonic()
+        groups, listed, unreachable, unreadable = self._scan_all(progress)
+        res = {"added": 0, "removed": 0, "moved": 0, "copies_added": 0, "deferred": 0,
+               "unreachable": unreachable, "unreadable": unreadable, "suspicious": [],
+               "skipped": None}
+        stale_push: list[tuple[str, str, str]] = []   # (account id, remote id, description)
+        master = secrets.master_key()
+        labels = self._labels()
+
+        with self._guard:
+            if self._active_maint or self._maint_epoch != epoch:
+                res["skipped"] = "Files were being changed; try again in a moment."
+                return res
+
+            def hold(nid: str) -> bool:
+                return nid in self._busy or self._touched.get(nid, 0.0) >= started
+
+            with self.catalog.connect() as db:
+                orphans = {(r["account_id"], r["remote_id"])
+                           for r in db.execute("SELECT account_id, remote_id FROM orphans")}
+                by_node: dict[str, list[Chunk]] = defaultdict(list)
+                for r in db.execute("SELECT * FROM chunks"):
+                    by_node[r["node_id"]].append(Chunk(**dict(r)))
+
+                # Drives that suddenly lost most of their pieces are more likely a listing
+                # problem than a mass deletion: don't prune them.
+                prune: set[str] = set(listed)
+                for aid, ids in listed.items():
+                    mine = [c for cs in by_node.values() for c in cs if c.account_id == aid]
+                    lost = [c for c in mine if c.remote_id not in ids]
+                    if len(lost) >= _PRUNE_GUARD and len(lost) * 2 > len(mine):
+                        prune.discard(aid)
+                        res["suspicious"].append(labels.get(aid, aid))
+
+                # 1. Files deleted (or copies removed) from other computers.
+                for nid, chunks in by_node.items():
+                    if hold(nid):
+                        continue
+                    broken = {c.copy for c in chunks if c.account_id in prune
+                              and c.remote_id not in listed[c.account_id]}
+                    if not broken:
+                        continue
+                    db.executemany("DELETE FROM chunks WHERE node_id = ? AND copy = ?",
+                                   [(nid, n) for n in broken])
+                    by_node[nid] = [c for c in chunks if c.copy not in broken]
+                    if not by_node[nid]:
+                        db.execute("DELETE FROM nodes WHERE id = ?", (nid,))
+                        db.execute("DELETE FROM detached WHERE node_id = ?", (nid,))
+                        res["removed"] += 1
+                for nid in [n for n, cs in by_node.items() if not cs]:
+                    del by_node[nid]
+
+                # 2. Files added, renamed or given new copies on other computers.
+                for nid, items in groups.items():
+                    if hold(nid):
+                        continue
+                    items = [m for m in items if (m["aid"], m["rid"]) not in orphans]
+                    if not items:
+                        continue
+                    try:
+                        parts = paths.split(items[0]["path"])
+                    except UniDriveError:
+                        continue
+                    size = items[0]["size"]
+                    rpts = max(m["pts"] for m in items)
+                    complete = self._complete_copies(items, size)
+                    node = self.catalog.get(db, nid)
+                    try:
+                        if node is None:
+                            if not complete or not parts:
+                                continue
+                            taken = self._resolve(db, parts) is not None
+                            if taken:
+                                first = self._deferred.setdefault(nid, time.monotonic())
+                                if time.monotonic() - first < _DEFER_SECONDS:
+                                    res["deferred"] += 1  # likely an overwrite still in flight
+                                    continue
+                            self._recreate(db, nid, parts, size, complete, rpts, "conflict")
+                            self._deferred.pop(nid, None)
+                            res["added"] += 1
+                            continue
+                        if node.is_dir:
+                            continue
+                        # A copy that another computer added (e.g. "store on more drives").
+                        tracked = {(c.account_id, c.remote_id) for c in by_node.get(nid, [])}
+                        fresh = [cp for cp in complete
+                                 if not any((p[3], p[4]) in tracked for p in cp)]
+                        if fresh and node.size == size:
+                            nxt = max((c.copy for c in by_node.get(nid, [])), default=-1) + 1
+                            self._insert_copies(db, nid, fresh, nxt)
+                            res["copies_added"] += len(fresh)
+                        # A rename/move: the newer change wins.
+                        local = paths.join(self.catalog.path_of(db, nid))
+                        if paths.join(parts) != local:
+                            if rpts > node.path_ts:
+                                parent = self._ensure_dirs(db, parts[:-1])
+                                name = self._free_name(db, parent, parts[-1], "conflict",
+                                                       own_id=nid)
+                                db.execute(
+                                    "UPDATE nodes SET parent_id = ?, name = ?, path_ts = ?,"
+                                    " mime = ?, category = ? WHERE id = ?",
+                                    (parent.id, name, rpts, mime_for(name),
+                                     category_for(name), nid))
+                                res["moved"] += 1
+                            elif rpts < node.path_ts:
+                                for m in items:
+                                    if m["path"] != local and m["pts"] < node.path_ts:
+                                        stale_push.append((m["aid"], m["rid"],
+                                                           self._piece_description(
+                                                               master, local, size, m["sha"],
+                                                               node.path_ts)))
+                    except UniDriveError:
+                        log.warning("Sync: could not apply a change for %s", nid, exc_info=True)
+
+        # A local rename that never reached the drives: push it (best effort, no lock held).
+        for aid, rid, desc in stale_push:
+            try:
+                self.accounts.backend(aid).update_description(rid, desc)
+            except Exception:
+                log.warning("Sync: could not update a piece's description", exc_info=True)
+        return res

@@ -8,7 +8,14 @@ import type {
   Usage
 } from './types'
 
-export class ApiError extends Error {}
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public status = 0
+  ) {
+    super(message)
+  }
+}
 
 async function errorText(res: Response): Promise<string> {
   try {
@@ -41,7 +48,7 @@ export class Api {
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined
     })
-    if (!res.ok) throw new ApiError(await errorText(res))
+    if (!res.ok) throw new ApiError(await errorText(res), res.status)
     return (await res.json()) as T
   }
 
@@ -91,6 +98,20 @@ export class Api {
 
   setLocations(path: string, accountIds: string[]): Promise<Job> {
     return this.req<Job>('POST', '/api/locations', { path, account_ids: accountIds })
+  }
+
+  /** The pairing code that lets another of your computers read your files. Keep it private. */
+  pairingCode(): Promise<{ code: string }> {
+    return this.req<{ code: string }>('GET', '/api/pairing/code')
+  }
+
+  pairingImport(code: string, replace = false): Promise<{ ok: boolean }> {
+    return this.req<{ ok: boolean }>('POST', '/api/pairing/import', { code, replace })
+  }
+
+  /** Pick up changes made from other computers (new, renamed, moved, deleted files). */
+  sync(): Promise<Job> {
+    return this.req<Job>('POST', '/api/sync')
   }
 
   job(id: string): Promise<Job> {

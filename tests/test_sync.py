@@ -1,0 +1,152 @@
+"""Two computers (separate catalogs) sharing the same drives see each other's changes."""
+
+import io
+import os
+
+import pytest
+
+from unidrive.config import Settings
+from unidrive.engine import UnifiedDrive
+from unidrive.errors import NotFound
+
+KB = 1024
+
+
+def _machine(home, shared_drives=None):
+    d = UnifiedDrive(Settings(home=home, reserve_bytes=0, max_upload_bytes=10 ** 7))
+    if shared_drives is not None:
+        d.settings.local_drives_dir.parent.mkdir(parents=True, exist_ok=True)
+        os.symlink(shared_drives, d.settings.local_drives_dir)
+    return d
+
+
+@pytest.fixture
+def pair(tmp_path):
+    a = _machine(tmp_path / "A")
+    for label, cap in (("one", 100), ("two", 100)):
+        a.accounts.add_local(label, cap * KB)
+    b = _machine(tmp_path / "B", a.settings.local_drives_dir)
+    for acct in a.accounts.list():  # B signs in to the same drives
+        b.accounts._insert("local", acct.label, acct.external_id, None, acct.settings)
+    return a, b
+
+
+def put(d, path, data, **kw):
+    return d.put(path, io.BytesIO(data), len(data), **kw)
+
+
+def get(d, path):
+    out = io.BytesIO()
+    d.get(path, out)
+    return out.getvalue()
+
+
+def names(d, path="/"):
+    return sorted(e.name for e in d.ls(path))
+
+
+def test_new_file_appears_on_the_other_computer(pair):
+    a, b = pair
+    data = os.urandom(5 * KB)
+    a.mkdir("/docs")
+    put(a, "/docs/f.bin", data)
+    assert names(b) == []
+    assert b.sync()["added"] == 1
+    assert names(b, "/docs") == ["f.bin"] and get(b, "/docs/f.bin") == data
+    assert b.sync()["added"] == 0  # nothing new the second time
+
+
+def test_delete_propagates(pair):
+    a, b = pair
+    put(a, "/f.txt", b"hello")
+    b.sync()
+    a.rm("/f.txt")
+    assert b.sync()["removed"] == 1
+    with pytest.raises(NotFound):
+        b.stat("/f.txt")
+
+
+def test_rename_and_move_propagate_both_ways(pair):
+    a, b = pair
+    put(a, "/f.txt", b"hello")
+    b.sync()
+    a.mv("/f.txt", "/renamed.txt")
+    assert b.sync()["moved"] == 1 and names(b) == ["renamed.txt"]
+    b.mkdir("/sub")
+    b.mv("/renamed.txt", "/sub/again.txt")
+    assert a.sync()["moved"] == 1 and names(a, "/sub") == ["again.txt"]
+    assert get(a, "/sub/again.txt") == b"hello"
+
+
+def test_folder_move_propagates(pair):
+    a, b = pair
+    a.mkdir("/old")
+    put(a, "/old/x.txt", b"x")
+    put(a, "/old/y.txt", b"y")
+    b.sync()
+    a.mv("/old", "/new")
+    b.sync()
+    assert names(b, "/new") == ["x.txt", "y.txt"]
+
+
+def test_overwrite_propagates(pair):
+    a, b = pair
+    put(a, "/f.txt", b"v1")
+    b.sync()
+    put(a, "/f.txt", b"version two", overwrite=True)
+    b.sync()
+    assert names(b) == ["f.txt"] and get(b, "/f.txt") == b"version two"
+
+
+def test_extra_copy_added_elsewhere_is_picked_up(pair):
+    a, b = pair
+    put(a, "/f.bin", os.urandom(4 * KB), targets=["one"])
+    b.sync()
+    a.set_locations("/f.bin", ["one", "two"])
+    assert b.sync()["copies_added"] == 1
+    assert b.stat("/f.bin").copies == [["one"], ["two"]]
+
+
+def test_unreachable_drive_keeps_its_files(pair, monkeypatch):
+    a, b = pair
+    put(a, "/f.txt", b"hello", targets=["two"])
+    b.sync()
+    two = b.accounts.backend(b.accounts.get("two").id)
+    monkeypatch.setattr(two, "list_objects", lambda: (_ for _ in ()).throw(OSError("offline")))
+    r = b.sync()
+    assert r["unreachable"] == ["two"] and r["removed"] == 0
+    assert names(b) == ["f.txt"]
+
+
+def test_listing_that_suddenly_looks_empty_is_not_trusted(pair, monkeypatch):
+    a, b = pair
+    for i in range(25):
+        put(a, f"/f{i}.txt", b"x", targets=["one"])
+    b.sync()
+    one = b.accounts.backend(b.accounts.get("one").id)
+    monkeypatch.setattr(one, "list_objects", lambda: iter(()))
+    r = b.sync()
+    assert r["suspicious"] == ["one"] and r["removed"] == 0
+    assert len(names(b)) == 25
+
+
+def test_files_being_written_locally_are_left_alone(pair):
+    a, b = pair
+    put(a, "/f.txt", b"hello")
+    b.sync()
+    with b.catalog.connect() as db:
+        nid = db.execute("SELECT id FROM nodes WHERE name='f.txt'").fetchone()["id"]
+    a.rm("/f.txt")
+    b._begin_node(nid)           # pretend B is in the middle of writing that file
+    assert b.sync()["removed"] == 0 and names(b) == ["f.txt"]
+    b._end_node(nid)
+    assert b.sync()["removed"] == 1
+
+
+def test_wrong_key_is_reported_not_silently_empty(pair, monkeypatch):
+    from cryptography.fernet import Fernet
+    a, b = pair
+    put(a, "/f.txt", b"hello")
+    monkeypatch.setenv("UNIDRIVE_MASTER_KEY", Fernet.generate_key().decode())
+    r = b.sync()
+    assert r["unreadable"] == 1 and r["added"] == 0

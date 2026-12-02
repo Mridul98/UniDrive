@@ -41,9 +41,11 @@ from starlette.background import BackgroundTask
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .. import paths
+from .. import secrets as keys
 from ..config import HostedConfig
 from ..engine import UnifiedDrive
 from ..errors import (AlreadyExists, ConfigError, DirectoryNotEmpty, InsufficientSpace,
+                      KeyConflict,
                       IntegrityError, InvalidPath, IsADirectory, NoAccounts, NotADirectory,
                       NotFound, UniDriveError)
 from ..jobs import JobManager
@@ -55,7 +57,7 @@ audit = logging.getLogger("unidrive.audit")
 _STATUS = {
     InvalidPath: 400, NotADirectory: 400, IsADirectory: 400, NotFound: 404,
     AlreadyExists: 409, DirectoryNotEmpty: 409, NoAccounts: 409,
-    InsufficientSpace: 507, IntegrityError: 502, ConfigError: 400,
+    InsufficientSpace: 507, IntegrityError: 502, ConfigError: 400, KeyConflict: 409,
 }
 
 _ACCOUNT_ID = r"^[0-9a-f]{12}$"
@@ -104,6 +106,11 @@ class ConnectBody(BaseModel):
 class LocationsBody(BaseModel):
     path: str = Field(max_length=paths.MAX_PATH_LEN)
     account_ids: list[str] = Field(min_length=1, max_length=50)
+
+
+class PairBody(BaseModel):
+    code: str = Field(min_length=20, max_length=120)
+    replace: bool = False
 
 
 class MemberBody(BaseModel):
@@ -464,6 +471,8 @@ def create_app(drive: UnifiedDrive, token: str | None = None,
             # Reconnecting a previously disconnected account brings its files back.
             restored = drive.restore_detached(acct.id,
                                               progress=lambda m: setattr(job, "message", m))
+            # A new computer picks up the files other computers already stored here.
+            drive.sync(progress=lambda m: setattr(job, "message", m))
             return {"id": acct.id, "label": acct.label, **restored}
 
         # A sign-in whose tab was closed has no way to report back; starting a new
@@ -507,6 +516,30 @@ def create_app(drive: UnifiedDrive, token: str | None = None,
 
         job = jobs.start("locations", work, "Another file's locations are being updated. "
                                             "Please wait a moment.")
+        return job.to_dict()
+
+    if hosted is None:
+        # Pairing moves the encryption key between this person's own computers. A hosted
+        # server's key belongs to the operator (an environment variable) and is never shown.
+        @app.get("/api/pairing/code", dependencies=api)
+        def pairing_code():
+            return {"code": keys.pairing_code()}
+
+        @app.post("/api/pairing/import", dependencies=api)
+        def pairing_import(body: PairBody):
+            # A computer with no connected drives has nothing the old key protects,
+            # so a fresh install can switch keys without a confirmation.
+            replace = body.replace or not drive.accounts.list()
+            keys.import_key(body.code, replace=replace)
+            drive.accounts.forget_all_backends()
+            return {"ok": True}
+
+    @app.post("/api/sync", dependencies=api)
+    def sync_now():
+        def work(job):
+            return drive.sync(progress=lambda m: setattr(job, "message", m))
+
+        job = jobs.start("sync", work, "A sync is already running.")
         return job.to_dict()
 
     @app.get("/api/jobs/{job_id}", dependencies=api)

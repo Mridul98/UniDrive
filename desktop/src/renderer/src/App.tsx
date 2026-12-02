@@ -90,6 +90,31 @@ function Toasts(): ReactNode {
   )
 }
 
+function UploadQueue(): ReactNode {
+  const { uploads } = useStore()
+  if (uploads.length === 0) return null
+  return (
+    <div className="upload-queue">
+      {uploads.map((u) => (
+        <div className={`uq-item${u.error ? ' err' : ''}`} key={u.id}>
+          <span className="uq-name" title={u.name}>
+            {u.name}
+          </span>
+          <div className="uq-bar">
+            <div
+              className="uq-fill"
+              style={{ width: `${u.total ? Math.min(100, (u.loaded / u.total) * 100) : 0}%` }}
+            />
+          </div>
+          <span className="uq-status">
+            {u.error ? u.error : u.done ? 'Done' : `${fmtBytes(u.loaded)} / ${fmtBytes(u.total)}`}
+          </span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 function Splash(): ReactNode {
   const { backend, restartBackend } = useStore()
   return (
@@ -137,6 +162,7 @@ function Shell(): ReactNode {
         {view === 'accounts' && <AccountsView />}
         {view === 'settings' && <SettingsView />}
       </main>
+      <UploadQueue />
       <Toasts />
     </div>
   )

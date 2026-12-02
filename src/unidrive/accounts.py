@@ -154,6 +154,9 @@ class AccountRegistry:
         with self.catalog.connect() as db:
             db.execute("UPDATE accounts SET enabled = ? WHERE id = ?", (int(enabled), acct.id))
 
+    def forget_all_backends(self) -> None:
+        self._backends.clear()
+
     def forget_backend(self, account_id: str) -> None:
         self._backends.pop(account_id, None)
 

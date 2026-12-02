@@ -120,3 +120,29 @@ def test_shutdown_stops_server(client):
     assert client.post("/api/shutdown", headers=H).json() == {"ok": True}
     assert client.app.state.server.should_exit is True
     assert client.post("/api/shutdown").status_code == 403
+
+
+def test_sync_endpoint_runs_a_job(client):
+    import time
+    job = client.post("/api/sync", headers=H).json()
+    for _ in range(100):
+        job = client.get(f"/api/jobs/{job['id']}", headers=H).json()
+        if job["status"] != "running":
+            break
+        time.sleep(0.05)
+    assert job["status"] == "done" and job["result"]["added"] == 0
+
+
+def test_pairing_endpoints(client, monkeypatch):
+    from unidrive import secrets
+    code = client.get("/api/pairing/code", headers=H).json()["code"]
+    assert code.startswith("UD1-")
+    assert client.get("/api/pairing/code").status_code == 403           # needs the token
+    bad = client.post("/api/pairing/import", json={"code": "x" * 30}, headers=H)
+    assert bad.status_code == 400 and "valid pairing code" in bad.json()["error"]
+    # Importing the key this computer already has is accepted (here it comes from the env,
+    # which the engine refuses to overwrite).
+    r = client.post("/api/pairing/import", json={"code": code}, headers=H)
+    assert r.status_code == 400 and "UNIDRIVE_MASTER_KEY" in r.json()["error"]
+    monkeypatch.setattr(secrets, "import_key", lambda c, replace=False: None)
+    assert client.post("/api/pairing/import", json={"code": code}, headers=H).json() == {"ok": True}

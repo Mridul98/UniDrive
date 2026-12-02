@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS nodes (
     category    TEXT,
     created_at  REAL NOT NULL,
     modified_at REAL NOT NULL,
+    path_ts     REAL NOT NULL DEFAULT 0,   -- when its path last changed (sync tie-break)
     UNIQUE (parent_id, name)
 );
 
@@ -93,11 +94,12 @@ class Node:
     category: str | None
     created_at: float
     modified_at: float
+    path_ts: float = 0.0
 
     @classmethod
     def from_row(cls, r: sqlite3.Row) -> "Node":
         return cls(r["id"], r["parent_id"], r["name"], bool(r["is_dir"]), r["size"],
-                   r["sha256"], r["mime"], r["category"], r["created_at"], r["modified_at"])
+                   r["sha256"], r["mime"], r["category"], r["created_at"], r["modified_at"], r["path_ts"])
 
 
 @dataclass(frozen=True)
@@ -133,7 +135,8 @@ class Catalog:
         # Simple additive columns.
         with self.connect() as db:
             for table, col, ddl in (("chunks", "enc", "enc INTEGER NOT NULL DEFAULT 0"),
-                                    ("accounts", "owner", "owner TEXT")):
+                                    ("accounts", "owner", "owner TEXT"),
+                                    ("nodes", "path_ts", "path_ts REAL NOT NULL DEFAULT 0")):
                 cols = [r["name"] for r in db.execute(f"PRAGMA table_info({table})")]
                 if cols and col not in cols:
                     db.execute(f"ALTER TABLE {table} ADD COLUMN {ddl}")

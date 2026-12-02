@@ -7,19 +7,10 @@ import {
   type ReactNode
 } from 'react'
 import { Api, ApiError, pollJob } from '../api'
-import { useStore } from '../store'
+import { useStore, type UploadItem } from '../store'
 import type { DriveInfo, Entry } from '../types'
 import { fmtBytes, fmtDate, joinPath, parentOf, sortEntries } from '../util'
 import { EmptyState, Icon, Logo, Modal, Spinner, catDot } from '../ui'
-
-interface UploadItem {
-  id: number
-  name: string
-  loaded: number
-  total: number
-  error?: string
-  done?: boolean
-}
 
 type ModalState =
   | null
@@ -33,7 +24,7 @@ let uploadSeq = 1
 
 export function FilesView(): ReactNode {
   const store = useStore()
-  const { api, toast, setJob, refreshUsage, filesTarget, bindMenuAction } = store
+  const { api, toast, setJob, refreshUsage, filesTarget, bindMenuAction, setUploads } = store
   const [cwd, setCwd] = useState('/')
   const [entries, setEntries] = useState<Entry[]>([])
   const [loading, setLoading] = useState(true)
@@ -42,7 +33,6 @@ export function FilesView(): ReactNode {
   const [accounts, setAccounts] = useState<DriveInfo[]>([])
   const [targets, setTargets] = useState<string[]>([])
   const [showTargets, setShowTargets] = useState(false)
-  const [uploads, setUploads] = useState<UploadItem[]>([])
   const [dragging, setDragging] = useState(false)
   const [modal, setModal] = useState<ModalState>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -116,8 +106,36 @@ export function FilesView(): ReactNode {
       void reload(cwd)
       void refreshUsage()
     },
-    [api, cwd, targets, reload, refreshUsage]
+    [api, cwd, targets, reload, refreshUsage, setUploads]
   )
+
+  /** Refresh = pick up other computers' changes from the drives, then reload the list. */
+  const syncNow = useCallback(async () => {
+    if (!api) return
+    setJob({ text: 'Checking your drives for changes from other computers…', jobId: null })
+    try {
+      const job = await api.sync()
+      const done = await pollJob(api, job.id, (m) => setJob({ text: m, jobId: null }))
+      if (done.status !== 'done') toast(done.message || 'Could not check for changes.', true)
+      else {
+        const r = done.result as { unreadable?: number; unreachable?: string[] } | null
+        if (r?.unreadable)
+          toast(
+            `${r.unreadable} stored piece(s) can't be read with this computer's key. ` +
+              'Run "unidrive key import" with the key from the other computer.',
+            true
+          )
+        else if (r?.unreachable?.length)
+          toast(`Couldn't read: ${r.unreachable.join(', ')}. Their files were left as they were.`, true)
+      }
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Could not check for changes.', true)
+    } finally {
+      setJob(null)
+      void reload(cwd)
+      void refreshUsage()
+    }
+  }, [api, cwd, reload, refreshUsage, setJob, toast])
 
   /* ----------------------------------------------------------- download */
 
@@ -184,10 +202,10 @@ export function FilesView(): ReactNode {
     const offs = [
       bindMenuAction('files:upload', () => inputRef.current?.click()),
       bindMenuAction('files:new-folder', () => setModal({ kind: 'mkdir' })),
-      bindMenuAction('files:refresh', () => void reload(cwd))
+      bindMenuAction('files:refresh', () => void syncNow())
     ]
     return () => offs.forEach((f) => f())
-  }, [bindMenuAction, reload, cwd])
+  }, [bindMenuAction, syncNow])
 
   /* ------------------------------------------------------------ keyboard */
 
@@ -199,7 +217,7 @@ export function FilesView(): ReactNode {
       const sel = entries.find((x) => x.path === selected)
       if (e.key === 'F5') {
         e.preventDefault()
-        void reload(cwd)
+        void syncNow()
       } else if (sel && e.key === 'Enter') {
         e.preventDefault()
         open(sel)
@@ -216,7 +234,7 @@ export function FilesView(): ReactNode {
     }
     window.addEventListener('keydown', h)
     return () => window.removeEventListener('keydown', h)
-  }, [entries, selected, cwd, modal, open, reload])
+  }, [entries, selected, cwd, modal, open, syncNow])
 
   /* ---------------------------------------------------------------- dnd */
 
@@ -316,7 +334,7 @@ export function FilesView(): ReactNode {
           <button className="btn" onClick={() => setModal({ kind: 'mkdir' })}>
             <Icon name="plus" size={14} /> New folder
           </button>
-          <button className="btn" onClick={() => void reload(cwd)} title="Refresh (F5)">
+          <button className="btn" onClick={() => void syncNow()} title="Refresh and check for changes from other computers (F5)">
             <Icon name="refresh" size={14} />
           </button>
           <button className="btn primary" onClick={() => inputRef.current?.click()}>
@@ -413,27 +431,6 @@ export function FilesView(): ReactNode {
             ))}
           </tbody>
         </table>
-      )}
-
-      {uploads.length > 0 && (
-        <div className="upload-queue">
-          {uploads.map((u) => (
-            <div className={`uq-item${u.error ? ' err' : ''}`} key={u.id}>
-              <span className="uq-name" title={u.name}>
-                {u.name}
-              </span>
-              <div className="uq-bar">
-                <div
-                  className="uq-fill"
-                  style={{ width: `${u.total ? Math.min(100, (u.loaded / u.total) * 100) : 0}%` }}
-                />
-              </div>
-              <span className="uq-status">
-                {u.error ? u.error : u.done ? 'Done' : `${fmtBytes(u.loaded)} / ${fmtBytes(u.total)}`}
-              </span>
-            </div>
-          ))}
-        </div>
       )}
 
       {dragging && (
