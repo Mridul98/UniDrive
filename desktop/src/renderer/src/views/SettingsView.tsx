@@ -211,6 +211,158 @@ function AskOtherComputer({ onDone }: { onDone: () => void }): ReactNode {
   )
 }
 
+/** Choose (or change) the passphrase that opens your files on a new computer. */
+function PassphraseModal({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }): ReactNode {
+  const { api, toast } = useStore()
+  const [one, setOne] = useState('')
+  const [two, setTwo] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const save = async (): Promise<void> => {
+    if (!api) return
+    if (one !== two) {
+      setError('The two passphrases are different.')
+      return
+    }
+    setBusy(true)
+    setError(null)
+    try {
+      await Promise.resolve().then(() => api.setPassphrase(one))
+      toast('Passphrase saved. You can now open your files on a new computer with it.')
+      onSaved()
+      onClose()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save the passphrase.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal
+      title="Passphrase for your files"
+      onClose={onClose}
+      width={520}
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn primary" disabled={busy || !one || !two} onClick={() => void save()}>
+            {busy ? 'Saving…' : 'Save passphrase'}
+          </button>
+        </>
+      }
+    >
+      <p>
+        On a new computer you will sign in to Google and type this passphrase, and your files open.
+        Choose four or five unrelated words, at least 14 characters.
+      </p>
+      <input
+        className="text-input pair-input"
+        type="password"
+        autoComplete="new-password"
+        spellCheck={false}
+        autoFocus
+        maxLength={200}
+        placeholder="Passphrase"
+        value={one}
+        onChange={(e) => setOne(e.target.value)}
+      />
+      <input
+        className="text-input pair-input"
+        type="password"
+        autoComplete="new-password"
+        spellCheck={false}
+        maxLength={200}
+        placeholder="Type it again"
+        value={two}
+        onChange={(e) => setTwo(e.target.value)}
+        onKeyDown={(e) => e.key === 'Enter' && void save()}
+      />
+      {error && (
+        <div className="view-error">
+          <Icon name="warning" size={18} /> {error}
+        </div>
+      )}
+      <p className="pop-note">
+        UniDrive can't recover a forgotten passphrase. If you forget it, you can still use your
+        pairing code or another paired computer. Anyone who gets into your Google account could try to
+        guess a weak passphrase, so don't reuse one from elsewhere.
+      </p>
+    </Modal>
+  )
+}
+
+/** New computer: open the files with the passphrase after signing in to Google. */
+function UnlockWithPassphrase({ onDone }: { onDone: () => void }): ReactNode {
+  const { api, toast, go, refreshUsage } = useStore()
+  const [found, setFound] = useState(0)
+  const [value, setValue] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!api) return
+    void api
+      .passphraseStatus()
+      .then((r) => setFound(r.found))
+      .catch(() => undefined)
+  }, [api])
+
+  if (found === 0) return null
+
+  const unlock = async (): Promise<void> => {
+    if (!api || !value) return
+    setBusy(true)
+    setError(null)
+    try {
+      await Promise.resolve().then(() => api.unlockWithPassphrase(value))
+      setValue('')
+      toast('Unlocked. Fetching your files…')
+      onDone()
+      void api.sync().finally(() => {
+        void refreshUsage()
+        go('files')
+      })
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not unlock.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div>
+      <p>
+        <b>Your passphrase</b> opens your files here.
+      </p>
+      <input
+        className="text-input pair-input"
+        type="password"
+        autoComplete="off"
+        spellCheck={false}
+        autoFocus
+        maxLength={200}
+        placeholder="Your passphrase"
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        onKeyDown={(e) => e.key === 'Enter' && void unlock()}
+      />
+      <button className="btn primary" disabled={busy || !value} onClick={() => void unlock()}>
+        {busy ? 'Unlocking…' : 'Unlock'}
+      </button>
+      {error && (
+        <div className="view-error">
+          <Icon name="warning" size={18} /> {error}
+        </div>
+      )}
+      <p className="pair-or">Or use another way in</p>
+    </div>
+  )
+}
+
 /** Enter a pairing code from another computer so this one can read the same files. */
 function PairModal({ onClose }: { onClose: () => void }): ReactNode {
   const { api, toast, go, refreshUsage } = useStore()
@@ -263,6 +415,7 @@ function PairModal({ onClose }: { onClose: () => void }): ReactNode {
         </>
       }
     >
+      <UnlockWithPassphrase onDone={onClose} />
       <AskOtherComputer onDone={onClose} />
       <p className="pair-or">Or paste a pairing code</p>
       <p>
@@ -356,7 +509,18 @@ function ComputersList(): ReactNode {
 
 export function SettingsView(): ReactNode {
   const { backend, restartBackend, toast } = useStore()
-  const [pairing, setPairing] = useState<'show' | 'enter' | null>(null)
+  const { api } = useStore()
+  const [pairing, setPairing] = useState<'show' | 'enter' | 'passphrase' | null>(null)
+  const [phrase, setPhrase] = useState<boolean | null>(null)
+
+  const loadPhrase = (): void => {
+    if (!api) return
+    void api
+      .passphraseStatus()
+      .then((r) => setPhrase(r.set))
+      .catch(() => setPhrase(null))
+  }
+  useEffect(loadPhrase, [api]) // eslint-disable-line react-hooks/exhaustive-deps
   const [settings, setSettings] = useState<{ theme: string; minimizeToTray: boolean } | null>(null)
   const [info, setInfo] = useState<Info | null>(null)
   const [restarting, setRestarting] = useState(false)
@@ -416,6 +580,28 @@ export function SettingsView(): ReactNode {
       <section className="card">
         <h3>Your other computers</h3>
         <div className="setting-row">
+          <span>
+            Passphrase to open your files on a new computer{' '}
+            {phrase !== null && <span className="badge">{phrase ? 'Set' : 'Not set'}</span>}
+          </span>
+          <button className="btn" onClick={() => setPairing('passphrase')}>
+            {phrase ? 'Change passphrase' : 'Set passphrase'}
+          </button>
+          {phrase && (
+            <button
+              className="btn"
+              onClick={async () => {
+                if (!api || !window.confirm('Remove the passphrase? New computers will need a pairing code or approval instead.')) return
+                await api.removePassphrase().catch(() => undefined)
+                toast('Passphrase removed.')
+                loadPhrase()
+              }}
+            >
+              Remove
+            </button>
+          )}
+        </div>
+        <div className="setting-row">
           <span>Use the same files on another computer</span>
           <button className="btn" onClick={() => setPairing('show')}>
             <Icon name="users" size={14} /> Pair another computer
@@ -430,6 +616,9 @@ export function SettingsView(): ReactNode {
         <ComputersList />
         {pairing === 'show' && <ShowCodeModal onClose={() => setPairing(null)} />}
         {pairing === 'enter' && <PairModal onClose={() => setPairing(null)} />}
+        {pairing === 'passphrase' && (
+          <PassphraseModal onClose={() => setPairing(null)} onSaved={loadPhrase} />
+        )}
       </section>
 
       <section className="card">

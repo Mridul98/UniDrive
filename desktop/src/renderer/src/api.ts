@@ -127,6 +127,22 @@ export class Api {
     return this.req('GET', '/api/devices')
   }
 
+  passphraseStatus(): Promise<{ set: boolean; found: number }> {
+    return this.req('GET', '/api/passphrase')
+  }
+
+  setPassphrase(passphrase: string): Promise<{ ok: boolean; written: number }> {
+    return this.req('POST', '/api/passphrase/set', { passphrase })
+  }
+
+  unlockWithPassphrase(passphrase: string): Promise<{ ok: boolean }> {
+    return this.req('POST', '/api/passphrase/unlock', { passphrase })
+  }
+
+  removePassphrase(): Promise<{ ok: boolean; removed: number }> {
+    return this.req('POST', '/api/passphrase/remove', {})
+  }
+
   /** New computer: ask your other computer to let this one in. */
   pairingJoin(): Promise<{ id: string; code: string }> {
     return this.req<{ id: string; code: string }>('POST', '/api/pairing/join', {})

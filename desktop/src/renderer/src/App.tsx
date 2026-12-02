@@ -236,7 +236,7 @@ function PairingRequests(): ReactNode {
 
 /** Reminds people to keep a copy of the key: without it a lost computer means lost files. */
 function BackupNudge(): ReactNode {
-  const { api, usage } = useStore()
+  const { api, usage, go } = useStore()
   const [needed, setNeeded] = useState(false)
   const [open, setOpen] = useState(false)
 
@@ -254,10 +254,13 @@ function BackupNudge(): ReactNode {
       <div className="job-banner">
         <Icon name="warning" size={16} />
         <span className="job-text">
-          Save your recovery code. If you lose every computer, it is the only way to open your
-          files.
+          Set a passphrase, or save your recovery code. If you lose every computer, one of them
+          is the only way to open your files.
         </span>
-        <button className="btn primary" onClick={() => setOpen(true)}>
+        <button className="btn primary" onClick={() => go('settings')}>
+          Set passphrase
+        </button>
+        <button className="btn" onClick={() => setOpen(true)}>
           Show code
         </button>
       </div>

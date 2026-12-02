@@ -25,7 +25,7 @@ from functools import wraps
 from dataclasses import asdict, dataclass, field
 from typing import BinaryIO
 
-from . import crypto, devicepair, devices, manifest, paths, secrets
+from . import crypto, devicepair, devices, keyslot, manifest, paths, secrets
 from .accounts import AccountRegistry
 from .catalog import ROOT_ID, Catalog, Chunk, Node
 from .categories import category_for, mime_for
@@ -1024,6 +1024,19 @@ class UnifiedDrive:
         self._backup_flag.write_text("saved\n")
         os.chmod(self._backup_flag, 0o600)
 
+    # Passphrase: open your files on a new computer after signing in to Google (keyslot.py).
+    def passphrase_status(self) -> dict:
+        return keyslot.status(self)
+
+    def set_passphrase(self, passphrase: str) -> int:
+        return keyslot.set_passphrase(self, passphrase)
+
+    def unlock_with_passphrase(self, passphrase: str) -> None:
+        keyslot.unlock(self, passphrase)
+
+    def remove_passphrase(self) -> int:
+        return keyslot.remove(self)
+
     def computers(self) -> list[dict]:
         if self.pool_manifest:
             devices.touch_self(self)
@@ -1147,6 +1160,10 @@ class UnifiedDrive:
                 accounts_changed = manifest.reconcile(self, listed, manifests, progress)
             except Exception:
                 log.warning("Sync: pool manifest step failed", exc_info=True)
+            try:
+                keyslot.replicate(self)   # a drive added later gets the passphrase slot too
+            except Exception:
+                log.warning("Sync: key slot replication failed", exc_info=True)
             if accounts_changed["connected"] or accounts_changed["disconnected"]:
                 # The set of drives changed: read them all again.
                 with self._guard:  # changing accounts bumped the counters; start afresh

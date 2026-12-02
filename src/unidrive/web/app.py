@@ -121,6 +121,10 @@ class ApproveBody(BaseModel):
     code: str = Field(max_length=20)
 
 
+class PassphraseBody(BaseModel):
+    passphrase: str = Field(min_length=1, max_length=200)
+
+
 class DenyBody(BaseModel):
     id: str = Field(pattern=r"^[0-9a-f]{32}$")
 
@@ -554,6 +558,23 @@ def create_app(drive: UnifiedDrive, token: str | None = None,
         def key_backup_confirm():
             drive.confirm_key_backup()
             return {"ok": True}
+
+        @app.get("/api/passphrase", dependencies=api)
+        def passphrase_status():
+            return drive.passphrase_status()
+
+        @app.post("/api/passphrase/set", dependencies=api)
+        def passphrase_set(body: PassphraseBody):
+            return {"ok": True, "written": drive.set_passphrase(body.passphrase)}
+
+        @app.post("/api/passphrase/unlock", dependencies=api)
+        def passphrase_unlock(body: PassphraseBody):
+            drive.unlock_with_passphrase(body.passphrase)
+            return {"ok": True}
+
+        @app.post("/api/passphrase/remove", dependencies=api)
+        def passphrase_remove():
+            return {"ok": True, "removed": drive.remove_passphrase()}
 
         @app.get("/api/devices", dependencies=api)
         def devices_list():

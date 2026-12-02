@@ -177,3 +177,19 @@ def test_devices_endpoint_is_read_only(client):
     assert client.get("/api/devices").status_code == 403
     for path in ("/api/devices/unpair", "/api/devices/ack"):   # removing computers is not offered
         assert client.post(path, json={"id": "0" * 32}, headers=H).status_code in (404, 405)
+
+
+def test_passphrase_endpoints(client):
+    assert client.get("/api/passphrase").status_code == 403
+    assert client.get("/api/passphrase", headers=H).json() == {"set": False, "found": 0}
+    weak = client.post("/api/passphrase/set", json={"passphrase": "short"}, headers=H)
+    assert weak.status_code == 400 and "too short" in weak.json()["error"]
+    ok = client.post("/api/passphrase/set", json={"passphrase": "orange-walrus-kettle-seven"},
+                     headers=H)
+    assert ok.status_code == 200 and ok.json()["written"] == 2
+    assert client.get("/api/passphrase", headers=H).json()["set"] is True
+    bad = client.post("/api/passphrase/unlock", json={"passphrase": "not-the-right-phrase-1"},
+                      headers=H)
+    assert bad.status_code == 400 and "didn't work" in bad.json()["error"]
+    assert client.get("/api/pairing/backup", headers=H).json()["confirmed"] is True
+    assert client.post("/api/passphrase/remove", headers=H).json()["removed"] == 2

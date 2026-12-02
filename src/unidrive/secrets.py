@@ -157,6 +157,11 @@ def master_key() -> bytes:
     return base64.urlsafe_b64decode(_key_string().encode("ascii"))
 
 
+def master_key_of(key: str) -> bytes:
+    """The key material inside an exported key (for fingerprinting a key we don't hold)."""
+    return base64.urlsafe_b64decode(key.encode("ascii"))
+
+
 def _fernet() -> Fernet:
     return Fernet(_key_string().encode("ascii"))
 

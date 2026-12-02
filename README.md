@@ -227,6 +227,12 @@ No server is involved: the Google Drives themselves are the shared state.
 
 - **Sync.** Every computer reads the drives (every 60 s, or Refresh/F5) so new, renamed, moved
   and deleted files appear everywhere. `unidrive sync` does it by hand.
+- **Passphrase (easiest on a new computer).** *Settings → Set passphrase* locks a copy of your key
+  with a passphrase (scrypt + AES-256-GCM) and stores it on your drives; your files are not
+  re-encrypted. On a new computer, sign in to Google, open *Settings → Pair this computer* and
+  type the passphrase. Use a long one (14+ characters): anyone who gets into a Google account
+  could try to guess it offline. A forgotten passphrase can't be recovered, but the other ways in
+  below still work.
 - **Add a computer.** On the new computer connect one Google account, then open
   *Settings → Pair this computer → Ask my other computer*. The other computer shows
   "wants to join"; type the code shown on the new screen to approve. The key travels
