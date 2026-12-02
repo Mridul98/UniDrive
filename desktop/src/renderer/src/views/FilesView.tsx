@@ -738,7 +738,10 @@ function LocationsModal({
   setJob: (j: { text: string; jobId: string | null } | null) => void
   onDone: () => void
 }): ReactNode {
-  const [picked, setPicked] = useState<string[]>(entry.locations)
+  // The file reports its drives by label; the checkboxes work with account ids.
+  const [picked, setPicked] = useState<string[]>(
+    accounts.filter((a) => entry.locations.includes(a.label)).map((a) => a.id)
+  )
   const split = entry.copies.length > 1
 
   const submit = async (): Promise<void> => {
@@ -782,19 +785,24 @@ function LocationsModal({
           one instead; untick to remove copies.
         </p>
       )}
+      <p className="pop-note">
+        To move the file to another drive, tick the new drive and untick the current one.
+      </p>
       <div className="check-list">
         {accounts
-          .filter((a) => a.enabled)
+          .filter((a) => a.enabled || picked.includes(a.id))
           .map((a) => (
             <label className="pop-row" key={a.id}>
               <input
                 type="checkbox"
                 checked={picked.includes(a.id)}
+                disabled={!a.enabled}
                 onChange={(e) =>
                   setPicked((p) => (e.target.checked ? [...p, a.id] : p.filter((x) => x !== a.id)))
                 }
               />
               <span>{a.label}</span>
+              {!a.enabled && <span className="chip">paused</span>}
               {a.status !== 'ok' && (
                 <span className="chip bad">{a.status === 'auth_expired' ? 'expired' : 'unreachable'}</span>
               )}
