@@ -87,7 +87,9 @@ export class BackendManager {
         cmd,
         [...args, 'serve', '--machine', '--port', '0', '--cors-origin', this.corsOrigin()],
         {
-          cwd: app.getAppPath(),
+          // Inside the packaged app, getAppPath() is app.asar (a file, not a folder), which makes
+          // spawn fail with ENOENT; run from the user's home folder instead.
+          cwd: app.isPackaged ? app.getPath('home') : app.getAppPath(),
           env: { ...process.env, ...this.clientEnv(), PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' },
           windowsHide: true,
           stdio: ['ignore', 'pipe', 'pipe']
@@ -98,6 +100,11 @@ export class BackendManager {
       return
     }
     this.proc = proc
+    // A missing or unrunnable engine reports here, not through the try/catch above.
+    proc.on('error', (err) => {
+      if (this.proc === proc) this.proc = null
+      this.emit('crashed', `Could not start the UniDrive engine (${cmd}): ${err.message}`)
+    })
 
     let readyLine: string | null = null
     const tail: string[] = []
