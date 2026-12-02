@@ -177,6 +177,7 @@ def test_one_connected_drive_brings_the_rest(pool):
     assert r["accounts"]["connected"] == 1
     assert sorted(x.label for x in b.accounts.list()) == ["one", "two"]
     assert names(b) == ["f.txt"] and get(b, "/f.txt") == b"hello"   # found after connecting
+    b.sync()                                           # publishes to the drive it just joined
     assert b.sync()["accounts"] == {"connected": 0, "disconnected": 0, "published": 0,
                                     "failed": []}
 
@@ -223,3 +224,18 @@ def test_manifest_entries_are_validated():
     assert not manifest._valid({k: v for k, v in ok.items() if k != "updated"}, kinds)
     assert manifest._valid({**ok, "removed": True, "creds": None}, kinds)  # tombstones are tiny
     assert not manifest._valid("nope", kinds)
+
+
+# ------------------------------------------------------------------ computers list
+def _ids(d):
+    return {c["id"]: c for c in d.computers()}
+
+
+def test_computers_appear_on_each_other(pool):
+    a, b = pool
+    a.sync()
+    b.sync()
+    a.sync()
+    assert len(a.computers()) == 2 and len(b.computers()) == 2
+    assert [c["this"] for c in a.computers()] == [True, False]
+    assert {c["id"] for c in a.computers()} == {c["id"] for c in b.computers()}

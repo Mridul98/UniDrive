@@ -72,6 +72,17 @@ CREATE TABLE IF NOT EXISTS detached (
     PRIMARY KEY (kind, external_id, node_id)
 );
 
+-- Computers that share this pool (see devices.py).
+CREATE TABLE IF NOT EXISTS devices (
+    id          TEXT PRIMARY KEY,
+    name        TEXT NOT NULL,
+    platform    TEXT NOT NULL DEFAULT '',
+    added_at    REAL NOT NULL,
+    last_seen   REAL NOT NULL,
+    updated     REAL NOT NULL,
+    removed     INTEGER NOT NULL DEFAULT 0
+);
+
 -- Accounts disconnected on purpose, so the pool manifest doesn't bring them back.
 CREATE TABLE IF NOT EXISTS account_tombstones (
     kind        TEXT NOT NULL,

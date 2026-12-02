@@ -25,7 +25,7 @@ from functools import wraps
 from dataclasses import asdict, dataclass, field
 from typing import BinaryIO
 
-from . import crypto, devicepair, manifest, paths, secrets
+from . import crypto, devicepair, devices, manifest, paths, secrets
 from .accounts import AccountRegistry
 from .catalog import ROOT_ID, Catalog, Chunk, Node
 from .categories import category_for, mime_for
@@ -1023,6 +1023,11 @@ class UnifiedDrive:
         self.settings.ensure_home()
         self._backup_flag.write_text("saved\n")
         os.chmod(self._backup_flag, 0o600)
+
+    def computers(self) -> list[dict]:
+        if self.pool_manifest:
+            devices.touch_self(self)
+        return devices.listing(self)
 
     def has_stored_files(self) -> bool:
         """True if this computer's file list has pieces encrypted with its current key."""

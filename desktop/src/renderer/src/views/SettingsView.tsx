@@ -290,6 +290,70 @@ function PairModal({ onClose }: { onClose: () => void }): ReactNode {
   )
 }
 
+type Device = {
+  id: string
+  name: string
+  platform: string
+  added_at: number
+  last_seen: number
+  this: boolean
+}
+
+function platformName(p: string): string {
+  return p.startsWith('win') ? 'Windows' : p === 'darwin' ? 'macOS' : p.startsWith('linux') ? 'Linux' : p
+}
+
+function seen(ts: number): string {
+  const mins = Math.max(0, Math.round((Date.now() / 1000 - ts) / 60))
+  if (mins < 90) return 'active in the last hour'
+  const hours = Math.round(mins / 60)
+  if (hours < 48) return `last seen ${hours} hours ago`
+  return `last seen ${Math.round(hours / 24)} days ago`
+}
+
+/** The computers sharing this pool (a read-only list). */
+function ComputersList(): ReactNode {
+  const { api } = useStore()
+  const [list, setList] = useState<Device[] | null>(null)
+  const [enabled, setEnabled] = useState(true)
+
+  useEffect(() => {
+    if (!api) return
+    let live = true
+    api
+      .devices()
+      .then((r) => {
+        if (!live) return
+        setList(r.devices)
+        setEnabled(r.enabled)
+      })
+      .catch(() => live && setList([]))
+    return () => {
+      live = false
+    }
+  }, [api])
+
+  if (!enabled) return null
+  return (
+    <div className="computers">
+      <h4>Computers using your files</h4>
+      {list === null && <p className="pop-note">Loading…</p>}
+      {list?.length === 0 && <p className="pop-note">No computers listed yet.</p>}
+      {list?.map((d) => (
+        <div className="computer-row" key={d.id}>
+          <div className="computer-main">
+            <b>{d.name}</b> {d.this && <span className="badge">This computer</span>}
+            <div className="setting-detail">
+              {platformName(d.platform)} · {d.this ? 'online now' : seen(d.last_seen)}
+            </div>
+          </div>
+        </div>
+      ))}
+      <p className="pop-note">Computers appear here after their first sync.</p>
+    </div>
+  )
+}
+
 export function SettingsView(): ReactNode {
   const { backend, restartBackend, toast } = useStore()
   const [pairing, setPairing] = useState<'show' | 'enter' | null>(null)
@@ -363,6 +427,7 @@ export function SettingsView(): ReactNode {
             Pair this computer
           </button>
         </div>
+        <ComputersList />
         {pairing === 'show' && <ShowCodeModal onClose={() => setPairing(null)} />}
         {pairing === 'enter' && <PairModal onClose={() => setPairing(null)} />}
       </section>

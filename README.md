@@ -235,6 +235,9 @@ No server is involved: the Google Drives themselves are the shared state.
 - **Without the other computer.** *Pair another computer → Show code* gives a pairing code
   (`UD1-…`, or `UD2-…` when it also carries your own Google client). Paste it on the new
   computer, or use `unidrive key export` / `unidrive key import`.
+- **See your computers.** *Settings → Your other computers* lists every computer using your
+  files. (Removing a computer isn't offered yet. To cut off a lost one, remove UniDrive's access
+  at myaccount.google.com/permissions.)
 - **Back up the code.** If every computer is lost and the code isn't saved, the files can't be
   opened. The app reminds you until you confirm you saved it.
 - **Google client.** Put a Desktop-app `client_secret.json` at `desktop/resources/` (git-ignored)

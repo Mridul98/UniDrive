@@ -169,3 +169,11 @@ def test_key_backup_reminder(client):
     assert client.get("/api/pairing/backup", headers=H).json()["has_files"] is True
     assert client.post("/api/pairing/backup/confirm", headers=H).json() == {"ok": True}
     assert client.get("/api/pairing/backup", headers=H).json()["confirmed"] is True
+
+
+def test_devices_endpoint_is_read_only(client):
+    r = client.get("/api/devices", headers=H).json()
+    assert r["enabled"] is False and r["devices"] == []
+    assert client.get("/api/devices").status_code == 403
+    for path in ("/api/devices/unpair", "/api/devices/ack"):   # removing computers is not offered
+        assert client.post(path, json={"id": "0" * 32}, headers=H).status_code in (404, 405)

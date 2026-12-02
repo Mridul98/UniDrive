@@ -120,6 +120,13 @@ export class Api {
     return this.req<{ ok: boolean }>('POST', '/api/pairing/backup/confirm', {})
   }
 
+  devices(): Promise<{
+    devices: { id: string; name: string; platform: string; added_at: number; last_seen: number; this: boolean }[]
+    enabled: boolean
+  }> {
+    return this.req('GET', '/api/devices')
+  }
+
   /** New computer: ask your other computer to let this one in. */
   pairingJoin(): Promise<{ id: string; code: string }> {
     return this.req<{ id: string; code: string }>('POST', '/api/pairing/join', {})

@@ -18,7 +18,7 @@ import json
 import logging
 import re
 
-from . import crypto, secrets
+from . import crypto, devices, secrets
 from .errors import UniDriveError
 
 log = logging.getLogger("unidrive")
@@ -52,7 +52,8 @@ def _valid(entry: object, kinds: tuple[str, ...]) -> bool:
     return isinstance(entry.get("settings"), dict)
 
 
-def _read(drive, aid: str, rid: str, size: int, master: bytes) -> dict[str, dict] | None:
+def _read(drive, aid: str, rid: str, size: int,
+          master: bytes) -> tuple[dict[str, dict], dict[str, dict]] | None:
     if size > MAX_BYTES:
         return None
     out = io.BytesIO()
@@ -68,12 +69,13 @@ def _read(drive, aid: str, rid: str, size: int, master: bytes) -> dict[str, dict
         return None
     if not isinstance(data, dict) or data.get("v") != 1 or not isinstance(data.get("accounts"), list):
         return None
-    return {e["external_id"]: e for e in data["accounts"] if _valid(e, drive.manifest_kinds)}
+    accts = {e["external_id"]: e for e in data["accounts"] if _valid(e, drive.manifest_kinds)}
+    devs = {e["id"]: e for e in data.get("devices", []) if devices.valid_entry(e)}
+    return accts, devs
 
 
 def local_entries(drive) -> dict[str, dict]:
     """This computer's view: connected accounts plus the ones disconnected on purpose."""
-    from .backends import gdrive
     entries: dict[str, dict] = {}
     with drive.catalog.connect() as db:
         gone = db.execute("SELECT kind, external_id, removed_at FROM account_tombstones"
@@ -114,7 +116,8 @@ def reconcile(drive, listed: dict[str, set[str]], manifests: list[tuple[str, str
     """
     res = {"connected": 0, "disconnected": 0, "published": 0, "failed": []}
     master = secrets.master_key()
-    remote: dict[str, dict[str, dict]] = {}          # account id -> its manifest's entries
+    remote: dict[str, dict[str, dict]] = {}          # account id -> its manifest's accounts
+    remote_devs: dict[str, dict[str, dict]] = {}     # account id -> its manifest's computers
     kfp = key_fingerprint(master)
     # Manifests written under another key (e.g. a computer that hasn't paired yet) are
     # neither read nor touched.
@@ -122,8 +125,17 @@ def reconcile(drive, listed: dict[str, set[str]], manifests: list[tuple[str, str
     for aid, rid, size, _ in manifests:
         got = _read(drive, aid, rid, size, master)
         if got is not None:
-            remote.setdefault(aid, {}).update(got)
+            remote.setdefault(aid, {}).update(got[0])
+            remote_devs.setdefault(aid, {}).update(got[1])
 
+    # The computers list: register ourselves, adopt newer entries, and notice if we were removed.
+    devices.touch_self(drive)
+    merged_devs: dict[str, dict] = {}
+    for source in [*remote_devs.values(), devices.entries(drive)]:
+        for dev_id, e in source.items():
+            if dev_id not in merged_devs or e["updated"] > merged_devs[dev_id]["updated"]:
+                merged_devs[dev_id] = e
+    devices.merge_in(drive, merged_devs)
     local = local_entries(drive)
     merged: dict[str, dict] = {}
     for source in [*remote.values(), local]:
@@ -159,16 +171,20 @@ def reconcile(drive, listed: dict[str, set[str]], manifests: list[tuple[str, str
         if ext not in final or entry["updated"] > final[ext]["updated"]:
             final[ext] = entry
     payload = sorted(final.values(), key=lambda e: e["external_id"])
+    device_payload = sorted(devices.entries(drive).values(), key=lambda e: e["id"])
+    want = {"a": {e["external_id"]: e for e in payload},
+            "d": {e["id"]: e for e in device_payload}}
     for acct in drive.accounts.list():
         if acct.id not in listed:
             continue
         have = [(rid, size) for aid, rid, size, _ in manifests if aid == acct.id]
         current = remote.get(acct.id)
         if current is not None and len(have) == 1 and _same(
-                current, {e["external_id"]: e for e in payload}):
+                {"a": current, "d": remote_devs.get(acct.id, {})}, want):
             continue
         try:
-            _publish(drive, acct.id, payload, [rid for rid, _ in have], master, kfp)
+            _publish(drive, acct.id, payload, device_payload, [rid for rid, _ in have],
+                     master, kfp)
             res["published"] += 1
         except Exception:
             log.warning("Pool manifest: could not write to %s", acct.label, exc_info=True)
@@ -200,9 +216,10 @@ def _adopt_creds(drive, acct, entry: dict) -> None:
     drive.accounts.forget_backend(acct.id)
 
 
-def _publish(drive, aid: str, entries: list[dict], old: list[str], master: bytes,
-             kfp: str) -> None:
-    body = json.dumps({"v": 1, "accounts": entries}, separators=(",", ":")).encode("utf-8")
+def _publish(drive, aid: str, entries: list[dict], device_entries: list[dict],
+             old: list[str], master: bytes, kfp: str) -> None:
+    body = json.dumps({"v": 1, "accounts": entries, "devices": device_entries},
+                      separators=(",", ":")).encode("utf-8")
     reader = crypto.EncryptingReader(io.BytesIO(body), len(body), master)
     backend = drive.accounts.backend(aid)
     backend.upload(reader, reader.size, {"ud_kind": KIND, "ud_enc": "1", "ud_kfp": kfp}, "")

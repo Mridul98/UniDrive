@@ -41,7 +41,6 @@ from starlette.background import BackgroundTask
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .. import paths
-from .. import secrets as keys
 from ..config import HostedConfig
 from ..engine import UnifiedDrive
 from ..errors import (AlreadyExists, ConfigError, DirectoryNotEmpty, InsufficientSpace,
@@ -555,6 +554,10 @@ def create_app(drive: UnifiedDrive, token: str | None = None,
         def key_backup_confirm():
             drive.confirm_key_backup()
             return {"ok": True}
+
+        @app.get("/api/devices", dependencies=api)
+        def devices_list():
+            return {"devices": drive.computers(), "enabled": drive.pool_manifest}
 
         @app.post("/api/pairing/join", dependencies=api)
         def pairing_join(body: JoinBody):
