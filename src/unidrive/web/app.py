@@ -140,7 +140,7 @@ class _RateLimiter:
 
 
 def create_app(drive: UnifiedDrive, token: str | None = None,
-               hosted: Hosted | None = None) -> FastAPI:
+               hosted: Hosted | None = None, cors_origins: tuple[str, ...] = ()) -> FastAPI:
     token = token or secrets.token_hex(32)
     app = FastAPI(title="UniDrive", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.token = token
@@ -459,14 +459,17 @@ def create_app(drive: UnifiedDrive, token: str | None = None,
         def work(job):
             job.message = "Waiting for you to finish signing in to Google in the new tab…"
             acct = drive.accounts.add_google(login_hint=hint,
-                                             timeout_seconds=_SIGNIN_TIMEOUT_SECONDS)
+                                             timeout_seconds=_SIGNIN_TIMEOUT_SECONDS,
+                                             cancel=job.cancel_event)
             # Reconnecting a previously disconnected account brings its files back.
             restored = drive.restore_detached(acct.id,
                                               progress=lambda m: setattr(job, "message", m))
             return {"id": acct.id, "label": acct.label, **restored}
 
-        job = jobs.start("signin", work, "A Google sign-in is already in progress. Finish or "
-                                         "close that tab first (it times out after 5 minutes).")
+        # A sign-in whose tab was closed has no way to report back; starting a new
+        # one simply replaces it instead of making the user wait out the timeout.
+        jobs.cancel_kind("signin", "Replaced by a newer sign-in.")
+        job = jobs.start("signin", work, "A Google sign-in is already in progress.")
         return job.to_dict()
 
     @app.post("/api/accounts/{account_id}/pause", dependencies=api)
@@ -512,6 +515,32 @@ def create_app(drive: UnifiedDrive, token: str | None = None,
         if job is None:
             raise NotFound("That task is no longer available.")
         return job.to_dict()
+
+    @app.post("/api/jobs/{job_id}/cancel", dependencies=api)
+    def job_cancel(job_id: str = PathParam(pattern=_JOB_ID)):
+        job = jobs.get(job_id)
+        if job is None:
+            raise NotFound("That task is no longer available.")
+        if job.kind != "signin":
+            raise UniDriveError("That task can't be cancelled.")
+        jobs.cancel(job_id, "Sign-in cancelled.")
+        return job.to_dict()
+
+    if hosted is None:
+        @app.post("/api/shutdown", dependencies=api)
+        def shutdown():
+            server = getattr(app.state, "server", None)
+            if server is not None:
+                server.should_exit = True
+            return {"ok": True}
+
+    # Registered last so it wraps every other middleware: even early rejections
+    # (size limits, 411s) then carry the CORS headers the desktop renderer needs.
+    if cors_origins:
+        from starlette.middleware.cors import CORSMiddleware
+        app.add_middleware(CORSMiddleware, allow_origins=list(cors_origins),
+                           allow_methods=["GET", "POST", "OPTIONS"],
+                           allow_headers=["X-UniDrive-Token", "Content-Type"], max_age=600)
 
     return app
 

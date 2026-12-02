@@ -1,0 +1,293 @@
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { pollJob } from '../api'
+import { useStore } from '../store'
+import type { AccountsResult, ConnectResult, DisconnectResult, DriveInfo } from '../types'
+import { fmtBytes } from '../util'
+import { EmptyState, Icon, Meter, Modal, Spinner, StatusChip } from '../ui'
+
+export function AccountsView(): ReactNode {
+  const { api, toast, setJob, refreshUsage } = useStore()
+  const [data, setData] = useState<AccountsResult | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [connecting, setConnecting] = useState(false)
+  const [disconnecting, setDisconnecting] = useState<DriveInfo | null>(null)
+  const clientInput = useRef<HTMLInputElement>(null)
+
+  const reload = useCallback(async () => {
+    if (!api) return
+    setLoading(true)
+    setError(null)
+    try {
+      setData(await api.accounts())
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setLoading(false)
+    }
+  }, [api])
+
+  useEffect(() => {
+    void reload()
+  }, [reload])
+
+  const connect = useCallback(
+    async (accountId?: string) => {
+      if (!api || connecting) return
+      setConnecting(true)
+      setJob({
+        text: accountId
+          ? 'Reconnecting: finish the sign-in in the browser tab that just opened…'
+          : 'A Google sign-in tab has opened. Choose the account and approve access…',
+        jobId: null
+      })
+      try {
+        const job = await api.connectGoogle(accountId)
+        setJob({ text: job.message || 'Waiting for Google sign-in…', jobId: job.id })
+        const done = await pollJob(api, job.id, (m) =>
+          setJob({ text: m, jobId: job.id })
+        )
+        setJob(null)
+        if (done.status === 'done') {
+          const r = done.result as ConnectResult
+          toast(`Connected ${r.label}` + (r.restored ? ` · restored ${r.restored} file(s)` : ''))
+        } else if (done.status === 'cancelled') {
+          toast(done.message || 'Sign-in cancelled.')
+        } else {
+          toast(done.message || 'Sign-in failed.', true)
+        }
+      } catch (e) {
+        setJob(null)
+        toast(e instanceof Error ? e.message : 'Sign-in failed.', true)
+      } finally {
+        setConnecting(false)
+        void reload()
+        void refreshUsage()
+      }
+    },
+    [api, connecting, setJob, toast, reload, refreshUsage]
+  )
+
+  if (loading && !data) {
+    return (
+      <div className="view view-loading">
+        <Spinner /> Loading accounts…
+      </div>
+    )
+  }
+
+  return (
+    <div className="view accounts-view">
+      <div className="view-head">
+        <div>
+          <h2>Accounts</h2>
+          <p className="sub">
+            Google accounts contributing storage to the pool. Disconnecting never moves or
+            deletes files.
+          </p>
+        </div>
+        <div className="view-head-actions">
+          <button className="btn" onClick={() => void reload()} title="Refresh">
+            <Icon name="refresh" size={14} />
+          </button>
+          <button
+            className="btn primary"
+            disabled={connecting || !data?.client_configured}
+            onClick={() => void connect()}
+          >
+            <Icon name="plus" size={14} /> Connect Google account
+          </button>
+        </div>
+      </div>
+
+      {error && (
+        <div className="view-error">
+          <Icon name="warning" size={18} /> {error}
+        </div>
+      )}
+
+      {data && !data.client_configured && (
+        <section className="card setup-card">
+          <h3>
+            <Icon name="warning" size={15} /> Google sign-in isn't set up yet
+          </h3>
+          <p>
+            UniDrive needs an OAuth client from your own Google Cloud project (type{' '}
+            <b>Desktop app</b>, Drive API enabled). This is a one-time step.
+          </p>
+          <ol className="setup-steps">
+            <li>
+              In the Google Cloud console, create an <b>OAuth client ID</b> of type{' '}
+              <b>Desktop app</b> and download the JSON.
+            </li>
+            <li>Add every Gmail you'll connect under <b>Audience → Test users</b>.</li>
+            <li>Choose the downloaded file below.</li>
+          </ol>
+          <input
+            ref={clientInput}
+            type="file"
+            accept=".json,application/json"
+            hidden
+            onChange={async (e) => {
+              const file = e.target.files?.[0]
+              e.target.value = ''
+              if (!file || !api) return
+              try {
+                await api.uploadClient(file)
+                toast('Google sign-in is set up. Now connect your accounts.')
+                void reload()
+              } catch (err) {
+                toast(err instanceof Error ? err.message : 'That file was rejected.', true)
+              }
+            }}
+          />
+          <button className="btn primary" onClick={() => clientInput.current?.click()}>
+            Upload client file…
+          </button>
+        </section>
+      )}
+
+      {data && data.accounts.length === 0 && data.client_configured && (
+        <EmptyState
+          icon="users"
+          title="No accounts connected"
+          hint={<>Press <b>Connect Google account</b> to add storage to the pool.</>}
+        />
+      )}
+
+      <div className="acct-list">
+        {data?.accounts.map((a) => (
+          <div className="card acct-row" key={a.id}>
+            <div className="acct-main">
+              <div className="acct-head">
+                <span className="acct-label" title={a.label}>
+                  {a.label}
+                </span>
+                <span className={`chip kind ${a.kind}`}>{a.kind === 'gdrive' ? 'Google' : 'Simulated'}</span>
+                <StatusChip status={a.status} enabled={a.enabled} message={a.message} />
+                {a.can_manage === false && <span className="chip">managed by {a.owner}</span>}
+              </div>
+              <Meter used={a.used ?? 0} total={a.total} overlay={a.unidrive_bytes} />
+              <div className="acct-meta">
+                <span>
+                  {a.total === null ? 'Unlimited' : `${fmtBytes(a.used ?? 0)} / ${fmtBytes(a.total)} used`}
+                </span>
+                <span>{fmtBytes(a.free ?? null)} free for new files</span>
+                <span>
+                  {a.files} file{a.files === 1 ? '' : 's'}
+                </span>
+                {a.only_here > 0 && (
+                  <span className="warn-text" title="Files with no complete copy on another account">
+                    ⚠ {a.only_here} only here
+                  </span>
+                )}
+              </div>
+            </div>
+            <div className="acct-actions">
+              {a.status === 'auth_expired' && a.can_manage !== false && (
+                <button className="btn" disabled={connecting} onClick={() => void connect(a.id)}>
+                  Reconnect
+                </button>
+              )}
+              {a.can_manage !== false && (
+                <>
+                  <button
+                    className="btn"
+                    onClick={async () => {
+                      if (!api) return
+                      try {
+                        if (a.enabled) await api.pause(a.id)
+                        else await api.resume(a.id)
+                        void reload()
+                      } catch (e) {
+                        toast(e instanceof Error ? e.message : 'Action failed', true)
+                      }
+                    }}
+                  >
+                    {a.enabled ? 'Pause' : 'Resume'}
+                  </button>
+                  <button className="btn danger" onClick={() => setDisconnecting(a)}>
+                    Disconnect
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {disconnecting && api && (
+        <DisconnectModal
+          account={disconnecting}
+          onClose={() => setDisconnecting(null)}
+          onDone={async (r) => {
+            setDisconnecting(null)
+            toast(
+              `Disconnected ${r.label}. ${r.files} file(s) left in the account; ` +
+                `${r.unavailable} unavailable until you reconnect.`
+            )
+            void reload()
+            void refreshUsage()
+          }}
+          toast={toast}
+        />
+      )}
+    </div>
+  )
+}
+
+function DisconnectModal({
+  account,
+  onClose,
+  onDone,
+  toast
+}: {
+  account: DriveInfo
+  onClose: () => void
+  onDone: (r: DisconnectResult) => Promise<void>
+  toast: (m: string, err?: boolean) => void
+}): ReactNode {
+  const { api } = useStore()
+  const [busy, setBusy] = useState(false)
+
+  return (
+    <Modal
+      title={`Disconnect "${account.label}"?`}
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>
+            Keep it
+          </button>
+          <button
+            className="btn danger solid"
+            disabled={busy}
+            onClick={async () => {
+              if (!api) return
+              setBusy(true)
+              try {
+                await onDone(await api.disconnect(account.id))
+              } catch (e) {
+                toast(e instanceof Error ? e.message : 'Disconnect failed', true)
+                setBusy(false)
+              }
+            }}
+          >
+            Disconnect
+          </button>
+        </>
+      }
+    >
+      <p>UniDrive will stop using this account. Nothing is moved or deleted.</p>
+      <ul className="modal-list">
+        <li>Files stay in the Google account and come back when you reconnect it.</li>
+        {account.only_here > 0 && (
+          <li>
+            <b>{account.only_here}</b> file(s) exist only here — they leave UniDrive until you
+            reconnect.
+          </li>
+        )}
+      </ul>
+    </Modal>
+  )
+}

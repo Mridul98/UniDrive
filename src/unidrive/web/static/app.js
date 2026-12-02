@@ -541,25 +541,37 @@ $("btn-goto-accounts").addEventListener("click", () => showView("accounts"));
 
 
 
-function showJob(text, isErr = false) {
+function showJob(text, isErr = false, cancellableId = null) {
   const j = $("job");
   j.hidden = !text;
   j.classList.toggle("err", isErr);
   $("job-text").textContent = text || "";
+  const btn = $("btn-job-cancel");
+  btn.hidden = !cancellableId;
+  btn.dataset.job = cancellableId || "";
 }
+
+$("btn-job-cancel").addEventListener("click", async (e) => {
+  const id = e.currentTarget.dataset.job;
+  if (!id) return;
+  e.currentTarget.disabled = true;
+  try { await api("POST", `/api/jobs/${id}/cancel`); } catch (_) { /* poll will show status */ }
+  e.currentTarget.disabled = false;
+});
 
 async function runJob(start, labels) {
   // Start a background task, then follow it until it finishes.
   $("btn-connect").disabled = true;
   try {
     let job = await start();
-    showJob(labels.running);
+    showJob(labels.running, false, job.id);
     while (job.status === "running") {
       await sleep(1500);
       job = await api("GET", "/api/jobs/" + job.id);
-      if (job.status === "running" && job.message) showJob(job.message);
+      if (job.status === "running" && job.message) showJob(job.message, false, job.id);
     }
     if (job.status === "done") { showJob(""); toast(labels.done(job.result)); }
+    else if (job.status === "cancelled") { showJob(""); toast(job.message || "Cancelled."); }
     else showJob(job.message || "Something went wrong.", true);
   } catch (err) {
     showJob(err.message, true);

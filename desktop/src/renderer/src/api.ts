@@ -1,0 +1,180 @@
+import type {
+  AccountsResult,
+  DisconnectResult,
+  Entry,
+  Job,
+  LsResult,
+  Me,
+  Usage
+} from './types'
+
+export class ApiError extends Error {}
+
+async function errorText(res: Response): Promise<string> {
+  try {
+    const j = (await res.json()) as { error?: string; detail?: string }
+    return j.error || j.detail || `Request failed (${res.status})`
+  } catch {
+    return `Request failed (${res.status})`
+  }
+}
+
+export function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms))
+}
+
+export class Api {
+  constructor(
+    private baseUrl: string,
+    private token: string
+  ) {}
+
+  private url(path: string): string {
+    return this.baseUrl.replace(/\/+$/, '') + path
+  }
+
+  async req<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+    const headers: Record<string, string> = { 'X-UniDrive-Token': this.token }
+    if (body !== undefined) headers['Content-Type'] = 'application/json'
+    const res = await fetch(this.url(path), {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined
+    })
+    if (!res.ok) throw new ApiError(await errorText(res))
+    return (await res.json()) as T
+  }
+
+  me(): Promise<Me> {
+    return this.req<Me>('GET', '/api/me')
+  }
+
+  ls(path: string): Promise<LsResult> {
+    return this.req<LsResult>('GET', '/api/ls?path=' + encodeURIComponent(path))
+  }
+
+  usage(): Promise<Usage> {
+    return this.req<Usage>('GET', '/api/usage')
+  }
+
+  accounts(): Promise<AccountsResult> {
+    return this.req<AccountsResult>('GET', '/api/accounts')
+  }
+
+  mkdir(path: string): Promise<Entry> {
+    return this.req<Entry>('POST', '/api/mkdir', { path })
+  }
+
+  move(src: string, dst: string): Promise<Entry> {
+    return this.req<Entry>('POST', '/api/move', { src, dst })
+  }
+
+  remove(path: string, recursive: boolean): Promise<{ deleted_files: number }> {
+    return this.req('POST', '/api/delete', { path, recursive })
+  }
+
+  connectGoogle(accountId?: string): Promise<Job> {
+    return this.req<Job>('POST', '/api/accounts/google', { account_id: accountId ?? null })
+  }
+
+  pause(id: string): Promise<{ ok: boolean }> {
+    return this.req('POST', `/api/accounts/${id}/pause`)
+  }
+
+  resume(id: string): Promise<{ ok: boolean }> {
+    return this.req('POST', `/api/accounts/${id}/resume`)
+  }
+
+  disconnect(id: string): Promise<DisconnectResult> {
+    return this.req('POST', `/api/accounts/${id}/remove`)
+  }
+
+  setLocations(path: string, accountIds: string[]): Promise<Job> {
+    return this.req<Job>('POST', '/api/locations', { path, account_ids: accountIds })
+  }
+
+  job(id: string): Promise<Job> {
+    return this.req<Job>('GET', `/api/jobs/${id}`)
+  }
+
+  cancelJob(id: string): Promise<Job> {
+    return this.req<Job>('POST', `/api/jobs/${id}/cancel`)
+  }
+
+  async uploadClient(file: File): Promise<{ client_configured: boolean }> {
+    const fd = new FormData()
+    fd.append('file', file, 'client.json')
+    const res = await fetch(this.url('/api/setup/client'), {
+      method: 'POST',
+      headers: { 'X-UniDrive-Token': this.token },
+      body: fd
+    })
+    if (!res.ok) throw new ApiError(await errorText(res))
+    return (await res.json()) as { client_configured: boolean }
+  }
+
+  upload(
+    file: File,
+    dir: string,
+    targets: string[],
+    overwrite: boolean,
+    onProgress?: (loaded: number, total: number) => void,
+    register?: (xhr: XMLHttpRequest) => void
+  ): Promise<Entry> {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest()
+      register?.(xhr)
+      const fd = new FormData()
+      fd.append('file', file, file.name)
+      fd.append('dir', dir)
+      fd.append('overwrite', overwrite ? 'true' : 'false')
+      fd.append('targets', targets.join(','))
+      xhr.open('POST', this.url('/api/upload'))
+      xhr.setRequestHeader('X-UniDrive-Token', this.token)
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) onProgress?.(e.loaded, e.total)
+      }
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          try {
+            resolve(JSON.parse(xhr.responseText) as Entry)
+          } catch {
+            reject(new ApiError('Upload succeeded but the response was unreadable.'))
+          }
+        } else {
+          void errorText(new Response(xhr.responseText, { status: xhr.status })).then((m) =>
+            reject(new ApiError(m))
+          )
+        }
+      }
+      xhr.onerror = () => reject(new ApiError('Upload failed (network error).'))
+      xhr.onabort = () => reject(new ApiError('Upload cancelled.'))
+      xhr.send(fd)
+    })
+  }
+
+  async download(path: string): Promise<{ name: string; data: ArrayBuffer }> {
+    const res = await fetch(this.url('/api/download?path=' + encodeURIComponent(path)), {
+      headers: { 'X-UniDrive-Token': this.token }
+    })
+    if (!res.ok) throw new ApiError(await errorText(res))
+    const blob = await res.blob()
+    const name = path.split('/').pop() || 'download'
+    return { name, data: await blob.arrayBuffer() }
+  }
+}
+
+/** Start a job, then follow it to a terminal state, reporting messages on the way. */
+export async function pollJob(
+  api: Api,
+  jobId: string,
+  onMessage?: (m: string) => void
+): Promise<Job> {
+  let job = await api.job(jobId)
+  while (job.status === 'running') {
+    await sleep(1200)
+    job = await api.job(jobId)
+    if (job.status === 'running' && job.message) onMessage?.(job.message)
+  }
+  return job
+}

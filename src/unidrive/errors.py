@@ -47,3 +47,7 @@ class ConfigError(UniDriveError):
 
 class AuthExpired(UniDriveError):
     """The account's Google sign-in expired or was revoked; it must be reconnected."""
+
+
+class SignInCancelled(UniDriveError):
+    """The user (or a newer sign-in) cancelled a browser sign-in in progress."""

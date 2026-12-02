@@ -233,9 +233,24 @@ def gc():
     typer.echo(f"Cleaned {ok}; {failed} still pending.")
 
 
+def _free_port() -> int:
+    import socket
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
 @app.command()
-def serve(port: int = typer.Option(8765, min=1024, max=65535),
+def serve(port: int = typer.Option(8765, min=0, max=65535, help=(
+        "0 picks a free port; the chosen port is printed with the ready line.")),
           open_browser: bool = typer.Option(True, "--open/--no-open"),
+          machine: bool = typer.Option(False, "--machine", help=(
+              "For a supervising program (e.g. the desktop app): print one "
+              "UNIDRIVE_READY {json} line with the url and API token, and never "
+              "open a browser.")),
+          cors_origin: list[str] = typer.Option(None, "--cors-origin", help=(
+              "Origin allowed to call the API from a browser context (repeatable); "
+              "used by the desktop app's renderer.")),
           hosted: bool = typer.Option(False, "--hosted", help=(
               "Run as a shared server that people sign in to with Google. Configured with "
               "UNIDRIVE_PUBLIC_URL, UNIDRIVE_ADMIN_EMAILS, UNIDRIVE_GOOGLE_CLIENT_FILE and "
@@ -248,14 +263,24 @@ def serve(port: int = typer.Option(8765, min=1024, max=65535),
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     drive = _drive()
     if not hosted:
-        application = create_app(drive)
+        import json
+        import secrets as pysecrets
+        if port == 0:
+            port = _free_port()
+        token = pysecrets.token_hex(32)
+        application = create_app(drive, token=token, cors_origins=tuple(cors_origin or ()))
         url = f"http://127.0.0.1:{port}/"
-        typer.secho(f"UniDrive is running at {url}  (Ctrl+C to stop)", fg=typer.colors.GREEN)
-        if open_browser:
-            webbrowser.open(url)
+        if machine:
+            typer.echo(f"UNIDRIVE_READY {json.dumps({'url': url, 'token': token})}", err=False)
+        else:
+            typer.secho(f"UniDrive is running at {url}  (Ctrl+C to stop)", fg=typer.colors.GREEN)
+            if open_browser:
+                webbrowser.open(url)
         # Loopback only: local mode is a single-user tool.
-        uvicorn.run(application, host="127.0.0.1", port=port, log_level="warning",
-                    server_header=False)
+        server = uvicorn.Server(uvicorn.Config(application, host="127.0.0.1", port=port,
+                                               log_level="warning", server_header=False))
+        application.state.server = server  # lets POST /api/shutdown stop us cleanly
+        server.run()
         return
 
     from . import secrets as keys

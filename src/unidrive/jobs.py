@@ -6,7 +6,7 @@ import logging
 import threading
 import time
 import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from .errors import UniDriveError
@@ -20,14 +20,18 @@ _KEEP_FINISHED_SECONDS = 3600
 class Job:
     id: str
     kind: str
-    status: str = "running"  # running | done | error
+    status: str = "running"  # running | done | error | cancelled
     message: str = ""
     result: Any = None
     started_at: float = field(default_factory=time.time)
     finished_at: float | None = None
+    cancel_event: threading.Event = field(default_factory=threading.Event,
+                                          compare=False, repr=False)
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        return {"id": self.id, "kind": self.kind, "status": self.status,
+                "message": self.message, "result": self.result,
+                "started_at": self.started_at, "finished_at": self.finished_at}
 
 
 class JobManager:
@@ -50,21 +54,41 @@ class JobManager:
         with self._lock:
             return self._jobs.get(job_id)
 
+    def cancel(self, job_id: str, message: str = "Cancelled.") -> bool:
+        with self._lock:
+            return self._cancel(self._jobs.get(job_id), message)
+
+    def cancel_kind(self, kind: str, message: str = "Cancelled.") -> int:
+        with self._lock:
+            return sum(self._cancel(j, message)
+                       for j in list(self._jobs.values()) if j.kind == kind)
+
+    def _cancel(self, job: Job | None, message: str) -> bool:
+        if job is None or job.status != "running":
+            return False
+        job.cancel_event.set()
+        job.status, job.message = "cancelled", message
+        return True
+
     def _run(self, job: Job, fn: Callable[[Job], Any]) -> None:
         from .backends.gdrive import describe_error
         try:
-            job.result = fn(job)
-            job.status = "done"
+            result = fn(job)
+            if job.status == "running":
+                job.result, job.status = result, "done"
         except UniDriveError as exc:
-            job.status, job.message = "error", str(exc)
+            if job.status == "running":
+                job.status, job.message = "error", str(exc)
         except Exception as exc:
             friendly = describe_error(exc)
-            if friendly is None:
+            if friendly is None and job.status == "running":
                 log.exception("Background job %s failed", job.kind)
-            job.status = "error"
-            job.message = friendly or "Something went wrong. Check the server log."
+            if job.status == "running":
+                job.status = "error"
+                job.message = friendly or "Something went wrong. Check the server log."
         finally:
-            job.finished_at = time.time()
+            if job.finished_at is None:
+                job.finished_at = time.time()
 
     def _prune(self) -> None:
         cutoff = time.time() - _KEEP_FINISHED_SECONDS

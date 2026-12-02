@@ -1,4 +1,6 @@
 import json
+import os
+import threading
 import time
 
 import pytest
@@ -47,7 +49,8 @@ def test_setup_state_and_valid_client_file(env):
     assert upload_client(c, GOOD_CLIENT).status_code == 200
     assert c.get("/api/accounts", headers=H).json()["client_configured"] is True
     saved = d.settings.client_secret_path
-    assert oct(saved.stat().st_mode & 0o777) == "0o600"
+    if os.name != "nt":
+        assert oct(saved.stat().st_mode & 0o777) == "0o600"
 
 
 @pytest.mark.parametrize("payload, needle", [
@@ -79,7 +82,7 @@ def test_connect_runs_signin_in_background(env, monkeypatch):
     upload_client(c, GOOD_CLIENT)
     seen = {}
 
-    def fake_add_google(login_hint=None, timeout_seconds=None):
+    def fake_add_google(login_hint=None, timeout_seconds=None, cancel=None):
         seen.update(hint=login_hint, timeout=timeout_seconds)
         return d.accounts.add_local("someone@gmail.com", 1024 * 1024)
 
@@ -91,7 +94,7 @@ def test_connect_runs_signin_in_background(env, monkeypatch):
     # Reconnect pre-fills the account on Google's page.
     acct_id = job["result"]["id"]
     monkeypatch.setattr(d.accounts, "add_google",
-                        lambda login_hint=None, timeout_seconds=None:
+                        lambda login_hint=None, timeout_seconds=None, cancel=None:
                         seen.update(hint=login_hint) or d.accounts.get(acct_id))
     wait(c, c.post("/api/accounts/google", headers=H, json={"account_id": acct_id}).json())
     assert seen["hint"] == "someone@gmail.com"
@@ -108,6 +111,55 @@ def test_signin_failure_is_reported(env, monkeypatch):
     monkeypatch.setattr(d.accounts, "add_google", boom)
     job = wait(c, c.post("/api/accounts/google", headers=H, json={}).json())
     assert job["status"] == "error" and "cancelled, denied or timed out" in job["message"]
+
+
+def test_signin_can_be_cancelled(env, monkeypatch):
+    from unidrive.errors import SignInCancelled
+    d, c = env
+    upload_client(c, GOOD_CLIENT)
+    woke = threading.Event()
+
+    def slow_add_google(login_hint=None, timeout_seconds=None, cancel=None):
+        cancel.wait(5)
+        woke.set()
+        raise SignInCancelled("Sign-in cancelled.")
+
+    monkeypatch.setattr(d.accounts, "add_google", slow_add_google)
+    job = c.post("/api/accounts/google", headers=H, json={}).json()
+    r = c.post(f"/api/jobs/{job['id']}/cancel", headers=H)
+    assert r.status_code == 200 and r.json()["status"] == "cancelled"
+    assert woke.wait(5)
+    time.sleep(0.2)
+    # The worker's own exception must not overwrite the cancelled status.
+    assert c.get(f"/api/jobs/{job['id']}", headers=H).json()["status"] == "cancelled"
+
+
+def test_new_signin_replaces_stale_one(env, monkeypatch):
+    from unidrive.errors import SignInCancelled
+    d, c = env
+    upload_client(c, GOOD_CLIENT)
+
+    def slow(login_hint=None, timeout_seconds=None, cancel=None):
+        cancel.wait(5)
+        raise SignInCancelled("Sign-in cancelled.")
+
+    def fast(login_hint=None, timeout_seconds=None, cancel=None):
+        return d.accounts.add_local("second@gmail.com", 1024 * 1024)
+
+    monkeypatch.setattr(d.accounts, "add_google", slow)
+    stale = c.post("/api/accounts/google", headers=H, json={}).json()
+    monkeypatch.setattr(d.accounts, "add_google", fast)
+    job = wait(c, c.post("/api/accounts/google", headers=H, json={}).json())
+    assert job["status"] == "done" and job["result"]["label"] == "second@gmail.com"
+    assert job["id"] != stale["id"]
+    time.sleep(0.2)
+    assert c.get(f"/api/jobs/{stale['id']}", headers=H).json()["status"] == "cancelled"
+
+
+def test_only_signin_jobs_are_cancellable(env):
+    _, c = env
+    r = c.post("/api/jobs/" + "0" * 32 + "/cancel", headers=H)
+    assert r.status_code == 404
 
 
 def test_pause_resume_and_remove_with_file_move(env):

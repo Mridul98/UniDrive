@@ -1,0 +1,59 @@
+import { contextBridge, ipcRenderer } from 'electron'
+
+export type BackendState = 'starting' | 'ready' | 'crashed' | 'stopped'
+
+export interface BackendInfo {
+  url: string
+  token: string
+}
+
+export interface ContextMenuItem {
+  id: string
+  label?: string
+  type?: 'separator'
+  enabled?: boolean
+  checked?: boolean
+}
+
+export interface Settings {
+  theme: 'system' | 'light' | 'dark'
+  minimizeToTray: boolean
+}
+
+const api = {
+  getBackend: (): Promise<BackendInfo | null> => ipcRenderer.invoke('backend:get'),
+  getBackendState: (): Promise<{ state: BackendState; detail: string }> =>
+    ipcRenderer.invoke('backend:state'),
+  restartBackend: (): Promise<{ state: BackendState; detail: string }> =>
+    ipcRenderer.invoke('backend:restart'),
+  onBackendState: (cb: (s: { state: BackendState; detail: string }) => void): (() => void) => {
+    const listener = (_e: unknown, s: { state: BackendState; detail: string }): void => cb(s)
+    ipcRenderer.on('backend-state', listener)
+    return () => ipcRenderer.removeListener('backend-state', listener)
+  },
+
+  saveFile: (defaultName: string, data: ArrayBuffer): Promise<boolean> =>
+    ipcRenderer.invoke('dialog:save', defaultName, data),
+  contextMenu: (items: ContextMenuItem[]): Promise<string | null> =>
+    ipcRenderer.invoke('menu:context', items),
+  openDataFolder: (): Promise<string> => ipcRenderer.invoke('shell:open-data'),
+
+  getSettings: (): Promise<Settings> => ipcRenderer.invoke('settings:get'),
+  setSettings: (patch: Partial<Settings>): Promise<Settings> =>
+    ipcRenderer.invoke('settings:set', patch),
+  setTheme: (mode: 'system' | 'light' | 'dark'): Promise<Settings> =>
+    ipcRenderer.invoke('theme:set', mode),
+
+  appInfo: (): Promise<{ version: string; platform: string; electron: string; chrome: string }> =>
+    ipcRenderer.invoke('app:info'),
+
+  onMenu: (cb: (action: string) => void): (() => void) => {
+    const listener = (_e: unknown, action: string): void => cb(action)
+    ipcRenderer.on('menu', listener)
+    return () => ipcRenderer.removeListener('menu', listener)
+  }
+}
+
+export type UniDriveBridge = typeof api
+
+contextBridge.exposeInMainWorld('ud', api)

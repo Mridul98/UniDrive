@@ -110,22 +110,25 @@ class AccountRegistry:
         self.settings.ensure_home()
         fd, tmp = tempfile.mkstemp(dir=self.settings.home, prefix=".client-")
         try:
-            os.fchmod(fd, 0o600)
             with os.fdopen(fd, "w") as f:
                 json.dump(config, f)
+            os.chmod(tmp, 0o600)
             os.replace(tmp, self.settings.client_secret_path)
         except BaseException:
-            if os.path.exists(tmp):
+            try:
                 os.unlink(tmp)
+            except OSError:
+                pass
             raise
 
     def add_google(self, login_hint: str | None = None,
-                   timeout_seconds: int | None = None) -> Account:
+                   timeout_seconds: int | None = None,
+                   cancel: "threading.Event | None" = None) -> Account:
         """Local mode: sign in through a browser on this computer."""
         from .backends import gdrive
         self.settings.ensure_home()
         creds = gdrive.authorize(self.settings.client_secret_path, login_hint=login_hint,
-                                 timeout_seconds=timeout_seconds)
+                                 timeout_seconds=timeout_seconds, cancel=cancel)
         return self.register_google(creds)
 
     def register_google(self, creds, owner: str | None = None) -> Account:

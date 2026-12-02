@@ -79,3 +79,44 @@ def test_upload_size_limit(client):
 def test_errors_are_generic_json(client):
     r = client.get("/api/ls?path=/missing", headers=H)
     assert r.status_code == 404 and "does not exist" in r.json()["error"]
+
+
+def test_cors_only_for_allowed_origins(tmp_path):
+    s = Settings(home=tmp_path / "home", reserve_bytes=0, max_upload_bytes=1024 * 1024)
+    d = UnifiedDrive(s)
+    c = TestClient(create_app(d, TOKEN, cors_origins=("app://unidrive",)),
+                   base_url="http://127.0.0.1")
+    pre = c.options("/api/ls", headers={"Origin": "app://unidrive",
+                                        "Access-Control-Request-Method": "GET",
+                                        "Access-Control-Request-Headers": "X-UniDrive-Token"})
+    assert pre.status_code == 200
+    assert pre.headers["access-control-allow-origin"] == "app://unidrive"
+    r = c.get("/api/ls", headers={**H, "Origin": "app://unidrive"})
+    assert r.headers["access-control-allow-origin"] == "app://unidrive"
+    bad = c.options("/api/ls", headers={"Origin": "https://evil.example",
+                                        "Access-Control-Request-Method": "GET"})
+    assert "access-control-allow-origin" not in bad.headers
+
+
+def test_bodyless_preflight_to_upload_gets_cors_headers(tmp_path):
+    # A browser preflight carries no body and no Content-Length; it must not trip
+    # the upload size check, or the renderer sees a CORS-blocked "network error".
+    s = Settings(home=tmp_path / "home", reserve_bytes=0, max_upload_bytes=1024 * 1024)
+    d = UnifiedDrive(s)
+    c = TestClient(create_app(d, TOKEN, cors_origins=("app://unidrive",)),
+                   base_url="http://127.0.0.1")
+    pre = c.options("/api/upload", headers={"Origin": "app://unidrive",
+                                            "Access-Control-Request-Method": "POST",
+                                            "Access-Control-Request-Headers": "X-UniDrive-Token"})
+    assert pre.status_code == 200
+    assert pre.headers["access-control-allow-origin"] == "app://unidrive"
+
+
+def test_shutdown_stops_server(client):
+    class FakeServer:
+        should_exit = False
+
+    client.app.state.server = FakeServer()
+    assert client.post("/api/shutdown", headers=H).json() == {"ok": True}
+    assert client.app.state.server.should_exit is True
+    assert client.post("/api/shutdown").status_code == 403

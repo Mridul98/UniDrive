@@ -1,0 +1,33 @@
+{
+  "name": "unidrive-desktop",
+  "productName": "UniDrive",
+  "version": "0.1.0",
+  "description": "UniDrive desktop app: many Google Drive accounts, one drive",
+  "main": "out/main/index.js",
+  "author": "UniDrive",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "typecheck:node": "tsc --noEmit -p tsconfig.node.json",
+    "typecheck:web": "tsc --noEmit -p tsconfig.web.json",
+    "typecheck": "npm run typecheck:node && npm run typecheck:web",
+    "start": "electron-vite preview",
+    "dist": "npm run build && electron-builder --win"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "^5",
+    "electron": "^37",
+    "electron-builder": "^26",
+    "electron-vite": "^3",
+    "typescript": "^5"
+  },
+  "dependencies": {
+    "react": "^19",
+    "react-dom": "^19"
+  }
+}

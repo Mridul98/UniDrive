@@ -163,18 +163,52 @@ def load_client_config(client_secret_path: Path) -> dict:
 
 
 def authorize(client_secret_path: Path, login_hint: str | None = None,
-              timeout_seconds: int | None = None) -> Credentials:
-    """Run the browser-based OAuth consent flow (with PKCE) for one Google account."""
+              timeout_seconds: int | None = None,
+              cancel: "threading.Event | None" = None) -> Credentials:
+    """Run the browser-based OAuth consent flow (with PKCE) for one Google account.
+
+    Like InstalledAppFlow.run_local_server, but the wait for Google's redirect can be
+    interrupted: closing the sign-in tab gives Google no way to tell us, so callers
+    (the web app's Cancel button, or a newer sign-in replacing this one) signal the
+    `cancel` event instead of waiting for the timeout.
+    """
+    import time
+    import webbrowser
+    import wsgiref.simple_server
+    from google_auth_oauthlib.flow import (WSGITimeoutError, _ExclusiveWSGIServer,
+                                           _RedirectWSGIApp, _WSGIRequestHandler)
+    from ..errors import SignInCancelled
+
     flow = InstalledAppFlow.from_client_config(
         load_client_config(client_secret_path), scopes=SCOPES, autogenerate_code_verifier=True)
     extra = {"login_hint": login_hint} if login_hint else {}
+    wsgi_app = _RedirectWSGIApp(
+        "UniDrive: sign-in complete. You can close this tab and return to UniDrive.")
     # Loopback redirect on an ephemeral port; prompt=consent guarantees a refresh token.
-    return flow.run_local_server(
-        host="localhost", port=0, open_browser=True, timeout_seconds=timeout_seconds,
-        access_type="offline", prompt="consent",
-        authorization_prompt_message="Opening browser for Google sign-in...",
-        success_message="UniDrive: sign-in complete. You can close this tab and return to UniDrive.",
-        **extra)
+    local_server = wsgiref.simple_server.make_server(
+        "localhost", 0, wsgi_app,
+        server_class=_ExclusiveWSGIServer, handler_class=_WSGIRequestHandler)
+    try:
+        flow.redirect_uri = f"http://localhost:{local_server.server_port}/"
+        auth_url, _ = flow.authorization_url(access_type="offline", prompt="consent", **extra)
+        webbrowser.get(None).open(auth_url, new=1, autoraise=True)
+        print("Opening browser for Google sign-in...")
+        deadline = None if timeout_seconds is None else time.monotonic() + timeout_seconds
+        local_server.timeout = 0.5
+        while wsgi_app.last_request_uri is None:
+            if cancel is not None and cancel.is_set():
+                raise SignInCancelled("Sign-in cancelled.")
+            local_server.handle_request()
+            if deadline is not None and time.monotonic() >= deadline:
+                raise WSGITimeoutError(
+                    "Timed out waiting for response from authorization server")
+        # Note: using https here because oauthlib is very picky that
+        # OAuth 2.0 should only occur over https.
+        authorization_response = wsgi_app.last_request_uri.replace("http", "https")
+        flow.fetch_token(authorization_response=authorization_response)
+        return flow.credentials
+    finally:
+        local_server.server_close()
 
 
 def describe_error(exc: BaseException) -> str | None:

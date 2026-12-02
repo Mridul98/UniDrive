@@ -1,0 +1,185 @@
+import { spawn, execFile, type ChildProcess } from 'node:child_process'
+import { createInterface } from 'node:readline'
+import { app } from 'electron'
+import { existsSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+
+export type BackendState = 'starting' | 'ready' | 'crashed' | 'stopped'
+
+export interface BackendInfo {
+  url: string
+  token: string
+}
+
+type Listener = (state: BackendState, detail?: string) => void
+
+const READY_PREFIX = 'UNIDRIVE_READY '
+const STARTUP_TIMEOUT_MS = 45_000
+
+/**
+ * Owns the Python backend child process: spawn with --machine, capture the
+ * ready line (url + API token), restart on unexpected exit, stop gracefully
+ * via POST /api/shutdown and fall back to killing the process tree.
+ */
+export class BackendManager {
+  private proc: ChildProcess | null = null
+  private info: BackendInfo | null = null
+  private state: BackendState = 'stopped'
+  private detail = ''
+  private listeners = new Set<Listener>()
+  private restarts = 0
+  private stopping = false
+
+  onState(listener: Listener): () => void {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  getInfo(): BackendInfo | null {
+    return this.info
+  }
+
+  getState(): { state: BackendState; detail: string } {
+    return { state: this.state, detail: this.detail }
+  }
+
+  private emit(state: BackendState, detail = ''): void {
+    this.state = state
+    this.detail = detail
+    for (const l of this.listeners) l(state, detail)
+  }
+
+  private resolveCommand(): { cmd: string; args: string[] } {
+    const exe = process.platform === 'win32' ? 'unidrive-server.exe' : 'unidrive-server'
+    const bundled = join(process.resourcesPath ?? '', 'unidrive-server', exe)
+    if (existsSync(bundled)) return { cmd: bundled, args: [] }
+    const repoRoot = resolve(app.getAppPath(), '..')
+    const venvPy = join(repoRoot, '.venv', 'Scripts', 'python.exe')
+    if (existsSync(venvPy)) return { cmd: venvPy, args: ['-m', 'unidrive.cli'] }
+    const venvUnix = join(repoRoot, '.venv', 'bin', 'python')
+    if (existsSync(venvUnix)) return { cmd: venvUnix, args: ['-m', 'unidrive.cli'] }
+    return { cmd: 'uv', args: ['run', 'unidrive'] }
+  }
+
+  private corsOrigin(): string {
+    return process.env['ELECTRON_RENDERER_URL'] || 'app://unidrive'
+  }
+
+  async start(): Promise<void> {
+    if (this.state === 'starting' || this.state === 'ready') return
+    this.stopping = false
+    this.emit('starting')
+
+    const { cmd, args } = this.resolveCommand()
+    let proc: ChildProcess
+    try {
+      proc = spawn(
+        cmd,
+        [...args, 'serve', '--machine', '--port', '0', '--cors-origin', this.corsOrigin()],
+        {
+          cwd: app.getAppPath(),
+          env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' },
+          windowsHide: true,
+          stdio: ['ignore', 'pipe', 'pipe']
+        }
+      )
+    } catch (err) {
+      this.emit('crashed', `Could not start the UniDrive engine: ${String(err)}`)
+      return
+    }
+    this.proc = proc
+
+    let readyLine: string | null = null
+    const tail: string[] = []
+    const stdout = createInterface({ input: proc.stdout! })
+    stdout.on('line', (line) => {
+      if (line.startsWith(READY_PREFIX)) readyLine = line.slice(READY_PREFIX.length)
+      else {
+        console.log('[backend]', line)
+        tail.push(line)
+        if (tail.length > 20) tail.shift()
+      }
+    })
+    proc.stderr?.on('data', (d) => {
+      const s = String(d)
+      console.error('[backend:err]', s)
+      tail.push(s.trim())
+      if (tail.length > 20) tail.shift()
+    })
+
+    proc.on('exit', (code) => {
+      this.proc = null
+      if (this.stopping) {
+        this.info = null
+        this.emit('stopped')
+        return
+      }
+      this.info = null
+      if (this.restarts < 2) {
+        this.restarts += 1
+        this.emit('starting', 'The engine stopped unexpectedly; restarting…')
+        setTimeout(() => void this.start(), 400 * this.restarts)
+      } else {
+        this.emit('crashed', `The UniDrive engine stopped (exit ${code}).\n${tail.slice(-6).join('\n')}`)
+      }
+    })
+
+    const deadline = Date.now() + STARTUP_TIMEOUT_MS
+    while (!readyLine && proc.exitCode === null && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 80))
+    }
+    if (!readyLine) {
+      if (proc.exitCode === null) this.killTree(proc)
+      return // the exit handler reports the failure
+    }
+    try {
+      this.info = JSON.parse(readyLine) as BackendInfo
+    } catch {
+      this.killTree(proc)
+      this.emit('crashed', 'The engine sent an unreadable startup message.')
+      return
+    }
+    this.restarts = 0
+    this.emit('ready')
+  }
+
+  async stop(): Promise<void> {
+    this.stopping = true
+    const proc = this.proc
+    const info = this.info
+    if (!proc || proc.exitCode !== null) {
+      this.info = null
+      this.emit('stopped')
+      return
+    }
+    if (info) {
+      try {
+        await fetch(`${info.url}api/shutdown`, {
+          method: 'POST',
+          headers: { 'X-UniDrive-Token': info.token },
+          signal: AbortSignal.timeout(3000)
+        })
+      } catch {
+        /* not up or already gone: fall through to kill */
+      }
+      const exited = await new Promise<boolean>((res) => {
+        const t = setTimeout(() => res(false), 4000)
+        proc.once('exit', () => {
+          clearTimeout(t)
+          res(true)
+        })
+      })
+      if (exited) return // exit handler emits 'stopped'
+    }
+    this.killTree(proc)
+  }
+
+  private killTree(proc: ChildProcess): void {
+    if (proc.pid == null) return
+    if (process.platform === 'win32') {
+      execFile('taskkill', ['/pid', String(proc.pid), '/T', '/F'], () => undefined)
+    } else {
+      proc.kill('SIGTERM')
+    }
+  }
+}
