@@ -96,7 +96,7 @@ class AccountRegistry:
     def client_configured(self) -> bool:
         from .backends import gdrive
         try:
-            gdrive.load_client_config(self.settings.client_secret_path)
+            gdrive.load_client_config(self.settings.client_path)
             return True
         except UniDriveError:
             return False
@@ -127,7 +127,7 @@ class AccountRegistry:
         """Local mode: sign in through a browser on this computer."""
         from .backends import gdrive
         self.settings.ensure_home()
-        creds = gdrive.authorize(self.settings.client_secret_path, login_hint=login_hint,
+        creds = gdrive.authorize(self.settings.client_path, login_hint=login_hint,
                                  timeout_seconds=timeout_seconds, cancel=cancel)
         return self.register_google(creds)
 
@@ -136,18 +136,23 @@ class AccountRegistry:
         from .backends import gdrive
         external_id, email = gdrive.whoami(creds)
         secret = secrets.encrypt(gdrive.credentials_to_json(creds))
+        now = time.time()
         with self.catalog.connect() as db:
-            row = db.execute("SELECT id FROM accounts WHERE kind = 'gdrive' AND external_id = ?",
-                             (external_id,)).fetchone()
+            row = db.execute("SELECT id, settings FROM accounts WHERE kind = 'gdrive' AND"
+                             " external_id = ?", (external_id,)).fetchone()
             if row:
                 # Already connected: this is a re-login (e.g. expired token). Swap the token.
-                db.execute("UPDATE accounts SET secret = ? WHERE id = ?", (secret, row["id"]))
+                settings = {**json.loads(row["settings"]), "creds_ts": now}
+                db.execute("UPDATE accounts SET secret = ?, settings = ? WHERE id = ?",
+                           (secret, json.dumps(settings), row["id"]))
+            db.execute("DELETE FROM account_tombstones WHERE kind = 'gdrive' AND external_id = ?",
+                       (external_id,))
         if row:
             self._backends.pop(row["id"], None)
             return self.get(row["id"])
         folder_id = gdrive.find_or_create_app_folder(creds)
-        return self._insert("gdrive", email, external_id, secret, {"folder_id": folder_id},
-                            owner)
+        return self._insert("gdrive", email, external_id, secret,
+                            {"folder_id": folder_id, "creds_ts": now}, owner)
 
     def set_enabled(self, account_id: str, enabled: bool) -> None:
         acct = self.get(account_id)

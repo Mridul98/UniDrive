@@ -92,3 +92,36 @@ def test_a_code_with_a_bad_client_changes_nothing(tmp_path, keychain):
     with pytest.raises(ConfigError):
         b.apply_pairing(code, replace=True)
     assert secrets.export_key() == before
+
+
+def test_bundled_google_client_is_used_when_none_installed(tmp_path, monkeypatch):
+    import json
+    from unidrive.config import Settings
+    from unidrive.engine import UnifiedDrive
+    bundled = tmp_path / "bundled.json"
+    bundled.write_text(json.dumps({"installed": {"client_id": CLIENT[0],
+                                                 "client_secret": CLIENT[1]}}))
+    monkeypatch.setenv("UNIDRIVE_DEFAULT_CLIENT_FILE", str(bundled))
+    d = UnifiedDrive(Settings(home=tmp_path / "h", reserve_bytes=0, max_upload_bytes=1))
+    assert d.accounts.client_configured()
+    assert d.settings.client_path == bundled
+    assert d.pairing_code().startswith("UD1-")     # the other computer has it built in too
+    d.accounts.set_client_secret(bundled.read_bytes())  # an installed one takes precedence
+    assert d.settings.client_path == d.settings.client_secret_path
+    assert d.pairing_code().startswith("UD2-")
+
+
+def test_switching_keys_keeps_saved_google_sign_ins_working(tmp_path, keychain):
+    import json
+    from unidrive.config import Settings
+    from unidrive.engine import UnifiedDrive
+    d = UnifiedDrive(Settings(home=tmp_path / "h", reserve_bytes=0, max_upload_bytes=1))
+    d.accounts._insert("gdrive", "x@example.com", "ext1", secrets.encrypt('{"refresh_token":"r"}'),
+                       {"folder_id": "f"})
+    assert not d.has_stored_files()
+    new = Fernet.generate_key().decode()
+    d.apply_pairing(new, replace=True)
+    with d.catalog.connect() as db:
+        blob = db.execute("SELECT secret FROM accounts").fetchone()["secret"]
+    assert json.loads(secrets.decrypt(blob)) == {"refresh_token": "r"}   # new key opens it
+    assert secrets.export_key() == new

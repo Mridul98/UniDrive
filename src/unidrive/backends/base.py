@@ -41,6 +41,7 @@ class StorageBackend(Protocol):
 
     def update_description(self, remote_id: str, description: str) -> None: ...
 
-    def list_objects(self) -> Iterator[RemoteObject]:
-        """Every object UniDrive stored on this account (used to rebuild the catalog)."""
+    def list_objects(self, only: dict[str, str] | None = None) -> Iterator[RemoteObject]:
+        """Every object UniDrive stored on this account (used to rebuild the catalog),
+        optionally only those whose properties match `only`."""
         ...

@@ -113,6 +113,19 @@ class PairBody(BaseModel):
     replace: bool = False
 
 
+class JoinBody(BaseModel):
+    device_name: str | None = Field(default=None, max_length=80)
+
+
+class ApproveBody(BaseModel):
+    id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    code: str = Field(max_length=20)
+
+
+class DenyBody(BaseModel):
+    id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
 class MemberBody(BaseModel):
     email: str = Field(min_length=3, max_length=254)
 
@@ -527,10 +540,50 @@ def create_app(drive: UnifiedDrive, token: str | None = None,
 
         @app.post("/api/pairing/import", dependencies=api)
         def pairing_import(body: PairBody):
-            # A computer with no connected drives has nothing the old key protects,
-            # so a fresh install can switch keys without a confirmation.
-            replace = body.replace or not drive.accounts.list()
+            # A computer that has stored no files has nothing its old key protects, so a
+            # fresh install can switch keys without a confirmation.
+            replace = body.replace or not drive.has_stored_files()
             return {"ok": True, "client_installed": drive.apply_pairing(body.code, replace)}
+
+    if hosted is None:
+        # Add a computer by approval: the new one asks, one that has the key approves.
+        @app.get("/api/pairing/backup", dependencies=api)
+        def key_backup_status():
+            return drive.key_backup_status()
+
+        @app.post("/api/pairing/backup/confirm", dependencies=api)
+        def key_backup_confirm():
+            drive.confirm_key_backup()
+            return {"ok": True}
+
+        @app.post("/api/pairing/join", dependencies=api)
+        def pairing_join(body: JoinBody):
+            import socket
+            return drive.pair_request(body.device_name or socket.gethostname())
+
+        @app.get("/api/pairing/join/status", dependencies=api)
+        def pairing_join_status(replace: bool = False):
+            return drive.pair_check(replace)
+
+        @app.post("/api/pairing/join/cancel", dependencies=api)
+        def pairing_join_cancel():
+            drive.pair_cancel()
+            return {"ok": True}
+
+        @app.get("/api/pairing/requests", dependencies=api)
+        def pairing_requests():
+            return {"requests": [{"id": r["id"], "name": r["name"]}
+                                 for r in drive.pair_requests()]}
+
+        @app.post("/api/pairing/approve", dependencies=api)
+        def pairing_approve(body: ApproveBody):
+            drive.pair_approve(body.id, body.code)
+            return {"ok": True}
+
+        @app.post("/api/pairing/deny", dependencies=api)
+        def pairing_deny(body: DenyBody):
+            drive.pair_deny(body.id)
+            return {"ok": True}
 
     @app.post("/api/sync", dependencies=api)
     def sync_now():

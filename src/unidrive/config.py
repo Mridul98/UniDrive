@@ -34,6 +34,23 @@ class Settings:
         return self.home / "client_secret.json"
 
     @property
+    def bundled_client_path(self) -> Path | None:
+        """Google client shipped with the app (so users never create one), if present."""
+        candidates = []
+        env = os.environ.get("UNIDRIVE_DEFAULT_CLIENT_FILE")
+        if env:
+            candidates.append(Path(env).expanduser())
+        candidates.append(Path(__file__).parent / "bundled" / "client_secret.json")
+        return next((p for p in candidates if p.is_file()), None)
+
+    @property
+    def client_path(self) -> Path:
+        """The client used to sign in: one the user installed, else the bundled one."""
+        if self.client_secret_path.exists():
+            return self.client_secret_path
+        return self.bundled_client_path or self.client_secret_path
+
+    @property
     def local_drives_dir(self) -> Path:
         return self.home / "local_drives"
 

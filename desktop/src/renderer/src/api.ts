@@ -112,6 +112,40 @@ export class Api {
     return this.req<{ ok: boolean; client_installed: boolean }>('POST', '/api/pairing/import', { code, replace })
   }
 
+  keyBackup(): Promise<{ confirmed: boolean; has_files: boolean }> {
+    return this.req('GET', '/api/pairing/backup')
+  }
+
+  confirmKeyBackup(): Promise<{ ok: boolean }> {
+    return this.req<{ ok: boolean }>('POST', '/api/pairing/backup/confirm', {})
+  }
+
+  /** New computer: ask your other computer to let this one in. */
+  pairingJoin(): Promise<{ id: string; code: string }> {
+    return this.req<{ id: string; code: string }>('POST', '/api/pairing/join', {})
+  }
+
+  pairingJoinStatus(replace = false): Promise<{ status: 'waiting' | 'approved' | 'expired' | 'none' }> {
+    return this.req('GET', '/api/pairing/join/status?replace=' + (replace ? 'true' : 'false'))
+  }
+
+  pairingJoinCancel(): Promise<{ ok: boolean }> {
+    return this.req<{ ok: boolean }>('POST', '/api/pairing/join/cancel', {})
+  }
+
+  /** Computers waiting to be let in (shown on a computer that already has the key). */
+  pairingRequests(): Promise<{ requests: { id: string; name: string }[] }> {
+    return this.req('GET', '/api/pairing/requests')
+  }
+
+  pairingApprove(id: string, code: string): Promise<{ ok: boolean }> {
+    return this.req<{ ok: boolean }>('POST', '/api/pairing/approve', { id, code })
+  }
+
+  pairingDeny(id: string): Promise<{ ok: boolean }> {
+    return this.req<{ ok: boolean }>('POST', '/api/pairing/deny', { id })
+  }
+
   /** Pick up changes made from other computers (new, renamed, moved, deleted files). */
   sync(): Promise<Job> {
     return this.req<Job>('POST', '/api/sync')

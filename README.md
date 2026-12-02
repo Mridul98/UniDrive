@@ -221,6 +221,26 @@ do not.
 
 Prefix any command with `uv run` (or activate `.venv`).
 
+### Using more than one computer
+
+No server is involved: the Google Drives themselves are the shared state.
+
+- **Sync.** Every computer reads the drives (every 60 s, or Refresh/F5) so new, renamed, moved
+  and deleted files appear everywhere. `unidrive sync` does it by hand.
+- **Add a computer.** On the new computer connect one Google account, then open
+  *Settings → Pair this computer → Ask my other computer*. The other computer shows
+  "wants to join"; type the code shown on the new screen to approve. The key travels
+  encrypted through the drive (X25519 + AES-256-GCM). The rest of your accounts connect
+  themselves from an encrypted *pool manifest* kept on the drives.
+- **Without the other computer.** *Pair another computer → Show code* gives a pairing code
+  (`UD1-…`, or `UD2-…` when it also carries your own Google client). Paste it on the new
+  computer, or use `unidrive key export` / `unidrive key import`.
+- **Back up the code.** If every computer is lost and the code isn't saved, the files can't be
+  opened. The app reminds you until you confirm you saved it.
+- **Google client.** Put a Desktop-app `client_secret.json` at `desktop/resources/` (git-ignored)
+  to ship it with the app, or set `UNIDRIVE_DEFAULT_CLIENT_FILE`; people then never create
+  their own. Publish the OAuth consent screen ("In production") so sign-ins don't expire.
+
 ### Settings
 
 | Variable | Default | Meaning |

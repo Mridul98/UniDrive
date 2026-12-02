@@ -147,3 +147,25 @@ def test_pairing_endpoints(client, monkeypatch):
     monkeypatch.setattr(secrets, "import_key", lambda c, replace=False: None)
     assert client.post("/api/pairing/import", json={"code": code}, headers=H).json() == {
         "ok": True, "client_installed": False}
+
+
+def test_device_pairing_endpoints(client):
+    r = client.get("/api/pairing/requests", headers=H)
+    assert r.status_code == 200 and r.json() == {"requests": []}
+    assert client.get("/api/pairing/requests").status_code == 403
+    assert client.post("/api/pairing/approve", json={"id": "nope", "code": "x"},
+                       headers=H).status_code == 422           # ids are validated
+    j = client.post("/api/pairing/join", json={"device_name": "Laptop"}, headers=H).json()
+    assert len(j["id"]) == 32 and len(j["code"]) == 9
+    assert client.get("/api/pairing/join/status", headers=H).json() == {"status": "waiting"}
+    assert client.post("/api/pairing/join/cancel", headers=H).json() == {"ok": True}
+    assert client.get("/api/pairing/join/status", headers=H).json() == {"status": "none"}
+
+
+def test_key_backup_reminder(client):
+    assert client.get("/api/pairing/backup", headers=H).json() == {
+        "confirmed": False, "has_files": False}
+    client.post("/api/upload", files={"file": ("a.txt", b"hi")}, data={"dir": "/"}, headers=H)
+    assert client.get("/api/pairing/backup", headers=H).json()["has_files"] is True
+    assert client.post("/api/pairing/backup/confirm", headers=H).json() == {"ok": True}
+    assert client.get("/api/pairing/backup", headers=H).json()["confirmed"] is True

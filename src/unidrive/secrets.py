@@ -144,9 +144,8 @@ def import_key(key: str, replace: bool = False) -> None:
             current = keyring.get_password(_SERVICE, _KEY_NAME)
             if current is not None and current != key and not replace:
                 raise KeyConflict(
-                    "This computer already has a different key. Importing replaces it, and "
-                    "Google accounts connected here would need to be reconnected. "
-                    "Re-run with --replace to continue.")
+                    "This computer already stores files under a different key. Replacing the "
+                    "key makes those files unreadable here. Re-run with --replace to continue.")
             keyring.set_password(_SERVICE, _KEY_NAME, key)
         except KeyringError as exc:
             raise ConfigError("No OS keychain is available to store the key.") from exc

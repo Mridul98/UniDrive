@@ -28,6 +28,7 @@ APP_FOLDER_NAME = "UniDrive storage (managed - do not edit)"
 _TRANSFER_CHUNK = 8 * 1024 * 1024
 _RETRIES = 5
 # Drive ids are URL-safe base64-ish; validated before being placed in a query string.
+_PROP_RE = re.compile(r"^[A-Za-z0-9_]{1,64}$")
 _DRIVE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{10,200}$")
 
 
@@ -306,9 +307,15 @@ class GDriveBackend:
             fileId=_check_id(remote_id), body={"description": description},
             fields="id").execute(num_retries=_RETRIES)
 
-    def list_objects(self) -> Iterator[RemoteObject]:
+    def list_objects(self, only: dict[str, str] | None = None) -> Iterator[RemoteObject]:
+        """Everything UniDrive stored here; `only` narrows it to objects with these properties
+        (a cheap query, used for things like pairing requests)."""
         svc = _service(self.creds)
         q = f"'{self.folder_id}' in parents and trashed = false"
+        for key, value in (only or {}).items():
+            if not (_PROP_RE.fullmatch(key) and _PROP_RE.fullmatch(value)):
+            	raise ValueError("unexpected property filter")
+            q += f" and appProperties has {{ key='{key}' and value='{value}' }}"
         token = None
         while True:
             resp = svc.files().list(

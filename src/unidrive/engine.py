@@ -25,7 +25,7 @@ from functools import wraps
 from dataclasses import asdict, dataclass, field
 from typing import BinaryIO
 
-from . import crypto, paths, secrets
+from . import crypto, devicepair, manifest, paths, secrets
 from .accounts import AccountRegistry
 from .catalog import ROOT_ID, Catalog, Chunk, Node
 from .categories import category_for, mime_for
@@ -125,7 +125,7 @@ _PRUNE_GUARD = 20         # never drop this many files (and over half) from one 
 
 
 class UnifiedDrive:
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, pool_manifest: bool = False):
         settings.ensure_home()
         self.settings = settings
         self.catalog = Catalog(settings.db_path)
@@ -140,6 +140,10 @@ class UnifiedDrive:
         self._active_maint = 0
         self._maint_epoch = 0
         self._deferred: dict[str, float] = {}     # node id -> first time its path was taken
+        # Share the account list between this person's own computers (never when hosted).
+        self.pool_manifest = pool_manifest
+        self.manifest_kinds: tuple[str, ...] = ("gdrive",)
+        self._pair_pending: dict | None = None    # this computer's open pairing request
 
     @contextmanager
     def _maint(self):
@@ -830,6 +834,8 @@ class UnifiedDrive:
                     db.execute("DELETE FROM nodes WHERE id = ?", (nid,))
                     unavailable += 1
             db.execute("DELETE FROM accounts WHERE id = ?", (acct.id,))
+            db.execute("INSERT OR REPLACE INTO account_tombstones (kind, external_id, removed_at)"
+                       " VALUES (?, ?, ?)", (acct.kind, acct.external_id, now))
         self.accounts.forget_backend(acct.id)
         return {"label": acct.label, "files": files, "unavailable": unavailable}
 
@@ -986,6 +992,75 @@ class UnifiedDrive:
             pass  # no client set up here yet: the code carries the key only
         return secrets.pairing_code(client)
 
+    # New computer asks; a computer that already has the key approves (see devicepair.py).
+    def pair_request(self, device_name: str) -> dict:
+        return devicepair.start_request(self, device_name)
+
+    def pair_check(self, replace: bool = False) -> dict:
+        return devicepair.check_response(self, replace)
+
+    def pair_cancel(self) -> None:
+        devicepair.cancel_request(self)
+
+    def pair_requests(self) -> list[dict]:
+        return devicepair.list_requests(self)
+
+    def pair_approve(self, request_id: str, typed_code: str) -> None:
+        devicepair.approve(self, request_id, typed_code)
+
+    def pair_deny(self, request_id: str) -> None:
+        devicepair.deny(self, request_id)
+
+    @property
+    def _backup_flag(self):
+        return self.settings.home / ".key-backup-confirmed"
+
+    def key_backup_status(self) -> dict:
+        """Should the app remind this person to save their recovery code?"""
+        return {"confirmed": self._backup_flag.exists(), "has_files": self.has_stored_files()}
+
+    def confirm_key_backup(self) -> None:
+        self.settings.ensure_home()
+        self._backup_flag.write_text("saved\n")
+        os.chmod(self._backup_flag, 0o600)
+
+    def has_stored_files(self) -> bool:
+        """True if this computer's file list has pieces encrypted with its current key."""
+        with self.catalog.connect() as db:
+            return db.execute("SELECT 1 FROM chunks LIMIT 1").fetchone() is not None
+
+    def _swap_key(self, code: str, replace: bool) -> None:
+        """Adopt the key in `code`. Google sign-ins saved on this computer are encrypted with
+        the old key, so they are re-encrypted with the new one (no need to sign in again)."""
+        with self.catalog.connect() as db:
+            rows = db.execute("SELECT id, secret FROM accounts WHERE secret IS NOT NULL"
+                              ).fetchall()
+        plain: dict[str, str] = {}
+        for r in rows:
+            try:
+                plain[r["id"]] = secrets.decrypt(r["secret"])
+            except UniDriveError:
+                pass  # was already unreadable; leave it for a reconnect
+        old_fp = manifest.key_fingerprint(secrets.master_key())
+        secrets.import_key(code, replace=replace)
+        changed = manifest.key_fingerprint(secrets.master_key()) != old_fp
+        with self.catalog.connect() as db:
+            for aid, text in plain.items():
+                db.execute("UPDATE accounts SET secret = ? WHERE id = ?",
+                           (secrets.encrypt(text), aid))
+        self.accounts.forget_all_backends()
+        if changed:
+            self._drop_manifests(old_fp)  # ours, written before we had the shared key
+
+    def _drop_manifests(self, key_fp: str) -> None:
+        for a in self.accounts.list():
+            try:
+                for obj in self.accounts.backend(a.id).list_objects(
+                        {"ud_kind": manifest.KIND, "ud_kfp": key_fp}):
+                    self.accounts.backend(a.id).delete(obj.remote_id)
+            except Exception:
+                log.warning("Could not remove an old pool manifest", exc_info=True)
+
     def apply_pairing(self, code: str, replace: bool = False) -> bool:
         """Adopt another computer's key (and Google sign-in client, if the code has one).
 
@@ -999,8 +1074,7 @@ class UnifiedDrive:
             raw = _json.dumps({"installed": {
                 "client_id": pairing.client_id, "client_secret": pairing.client_secret}}).encode()
             gdrive.validate_client_config(raw)  # refuse a bad client before changing the key
-        secrets.import_key(code, replace=replace)
-        self.accounts.forget_all_backends()
+        self._swap_key(code, replace)
         if raw is not None:
             self.accounts.set_client_secret(raw)
         return raw is not None
@@ -1022,13 +1096,15 @@ class UnifiedDrive:
             self._sync_lock.release()
 
     def _scan_all(self, progress) -> tuple[dict[str, list[dict]], dict[str, set[str]],
-                                           list[str], int]:
+                                           list[str], int, list[tuple[str, str, int, str]]]:
         """List every drive. Returns (pieces by file, object ids per drive, unreachable
-        drive labels, number of UniDrive pieces that couldn't be decrypted)."""
+        drive labels, number of UniDrive pieces that couldn't be decrypted, pool manifests
+        as (account id, object id, size))."""
         master = secrets.master_key()
         groups: dict[str, list[dict]] = defaultdict(list)
         listed: dict[str, set[str]] = {}
         unreachable: list[str] = []
+        manifests: list[tuple[str, str, int, str]] = []
         unreadable = 0
         for a in self.accounts.list():
             progress(f"Reading {a.label}…")
@@ -1036,6 +1112,10 @@ class UnifiedDrive:
             try:
                 for obj in self.accounts.backend(a.id).list_objects():
                     ids.add(obj.remote_id)
+                    if obj.properties.get("ud_kind") == "manifest":
+                        manifests.append((a.id, obj.remote_id, obj.size,
+                                          obj.properties.get("ud_kfp", "")))
+                        continue
                     nid = obj.properties.get("ud_node", "")
                     if len(nid) != 32 or not set(nid) <= _NODE_ID_CHARS:
                         continue
@@ -1049,14 +1129,26 @@ class UnifiedDrive:
                 unreachable.append(a.label)
                 continue
             listed[a.id] = ids
-        return groups, listed, unreachable, unreadable
+        return groups, listed, unreachable, unreadable, manifests
 
     def _sync(self, progress) -> dict:
         with self._guard:
             epoch = self._maint_epoch
             started = time.monotonic()
-        groups, listed, unreachable, unreadable = self._scan_all(progress)
-        res = {"added": 0, "removed": 0, "moved": 0, "copies_added": 0, "deferred": 0,
+        groups, listed, unreachable, unreadable, manifests = self._scan_all(progress)
+        accounts_changed = {"connected": 0, "disconnected": 0, "published": 0, "failed": []}
+        if self.pool_manifest:
+            try:
+                accounts_changed = manifest.reconcile(self, listed, manifests, progress)
+            except Exception:
+                log.warning("Sync: pool manifest step failed", exc_info=True)
+            if accounts_changed["connected"] or accounts_changed["disconnected"]:
+                # The set of drives changed: read them all again.
+                with self._guard:  # changing accounts bumped the counters; start afresh
+                    epoch = self._maint_epoch
+                    started = time.monotonic()
+                groups, listed, unreachable, unreadable, manifests = self._scan_all(progress)
+        res = {"accounts": accounts_changed, "added": 0, "removed": 0, "moved": 0, "copies_added": 0, "deferred": 0,
                "unreachable": unreachable, "unreadable": unreadable, "suspicious": [],
                "skipped": None}
         stale_push: list[tuple[str, str, str]] = []   # (account id, remote id, description)

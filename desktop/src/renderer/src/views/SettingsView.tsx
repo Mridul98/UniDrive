@@ -11,7 +11,13 @@ interface Info {
 }
 
 /** Shows this computer's pairing code, only after the person asks to see it. */
-function ShowCodeModal({ onClose }: { onClose: () => void }): ReactNode {
+export function ShowCodeModal({
+  onClose,
+  backup = false
+}: {
+  onClose: () => void
+  backup?: boolean
+}): ReactNode {
   const { api, toast } = useStore()
   const [code, setCode] = useState<string | null>(null)
   const [shown, setShown] = useState(false)
@@ -45,6 +51,18 @@ function ShowCodeModal({ onClose }: { onClose: () => void }): ReactNode {
           <button className="btn" onClick={onClose}>
             Close
           </button>
+          {backup && (
+            <button
+              className="btn"
+              onClick={async () => {
+                await api?.confirmKeyBackup().catch(() => undefined)
+                toast('Thanks. Keep it safe: it is the only way to recover your files.')
+                onClose()
+              }}
+            >
+              I saved it
+            </button>
+          )}
           <button
             className="btn primary"
             disabled={!code || !shown}
@@ -91,6 +109,105 @@ function ShowCodeModal({ onClose }: { onClose: () => void }): ReactNode {
         computers. Never send it in chat, email or tickets.
       </p>
     </Modal>
+  )
+}
+
+/** New computer: sign in, ask the other computer, wait for it to approve. */
+function AskOtherComputer({ onDone }: { onDone: () => void }): ReactNode {
+  const { api, toast, go, refreshUsage } = useStore()
+  const [state, setState] = useState<'idle' | 'waiting'>('idle')
+  const [code, setCode] = useState('')
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (state !== 'waiting' || !api) return
+    let live = true
+    const tick = async (replace = false): Promise<void> => {
+      try {
+        const r = await api.pairingJoinStatus(replace)
+        if (!live) return
+        if (r.status === 'approved') {
+          toast('Paired! Fetching your files…')
+          onDone()
+          void api.sync().finally(() => {
+            void refreshUsage()
+            go('files')
+          })
+        } else if (r.status === 'expired' || r.status === 'none') {
+          setState('idle')
+          setError('The request expired. Try again.')
+        }
+      } catch (e) {
+        if (!live) return
+        if (e instanceof ApiError && e.status === 409) {
+          if (window.confirm(`${e.message}\n\nReplace this computer's key?`)) await tick(true)
+          else {
+            await api.pairingJoinCancel().catch(() => undefined)
+            setState('idle')
+          }
+        }
+      }
+    }
+    const timer = window.setInterval(() => void tick(), 3000)
+    return () => {
+      live = false
+      window.clearInterval(timer)
+    }
+  }, [state, api, toast, go, refreshUsage, onDone])
+
+  const start = async (): Promise<void> => {
+    if (!api) return
+    setError(null)
+    try {
+      const { accounts } = await api.accounts()
+      if (accounts.length === 0) {
+        setError('First connect one Google account in the Accounts tab, then come back here.')
+        return
+      }
+      const r = await api.pairingJoin()
+      setCode(r.code)
+      setState('waiting')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not send the request.')
+    }
+  }
+
+  if (state === 'waiting') {
+    return (
+      <div>
+        <p>
+          On your other computer, open UniDrive and approve this computer. When it asks, type this
+          code:
+        </p>
+        <div className="pair-code">{code}</div>
+        <p className="pop-note">Waiting for approval…</p>
+        <button
+          className="btn"
+          onClick={async () => {
+            await api?.pairingJoinCancel().catch(() => undefined)
+            setState('idle')
+          }}
+        >
+          Cancel
+        </button>
+      </div>
+    )
+  }
+  return (
+    <div>
+      <p>
+        Connect one Google account first (Accounts tab). Then ask your other computer to let this
+        one in. No code to copy.
+      </p>
+      <button className="btn primary" onClick={() => void start()}>
+        Ask my other computer
+      </button>
+      {error && (
+        <div className="view-error">
+          <Icon name="warning" size={18} /> {error}
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -146,9 +263,11 @@ function PairModal({ onClose }: { onClose: () => void }): ReactNode {
         </>
       }
     >
+      <AskOtherComputer onDone={onClose} />
+      <p className="pair-or">Or paste a pairing code</p>
       <p>
         On your other computer open <b>Settings → Pair another computer</b>, show the code, copy
-        it and paste it here. It includes your Google sign-in setup.
+        it and paste it here.
       </p>
       <input
         className="text-input pair-input"

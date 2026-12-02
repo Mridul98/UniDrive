@@ -72,6 +72,14 @@ CREATE TABLE IF NOT EXISTS detached (
     PRIMARY KEY (kind, external_id, node_id)
 );
 
+-- Accounts disconnected on purpose, so the pool manifest doesn't bring them back.
+CREATE TABLE IF NOT EXISTS account_tombstones (
+    kind        TEXT NOT NULL,
+    external_id TEXT NOT NULL,
+    removed_at  REAL NOT NULL,
+    PRIMARY KEY (kind, external_id)
+);
+
 -- Remote objects that should be deleted but could not be yet (retry with `gc`).
 CREATE TABLE IF NOT EXISTS orphans (
     account_id  TEXT NOT NULL,

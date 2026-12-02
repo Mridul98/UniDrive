@@ -150,3 +150,76 @@ def test_wrong_key_is_reported_not_silently_empty(pair, monkeypatch):
     monkeypatch.setenv("UNIDRIVE_MASTER_KEY", Fernet.generate_key().decode())
     r = b.sync()
     assert r["unreadable"] == 1 and r["added"] == 0
+
+
+# ---------------------------------------------------------------- pool manifest
+@pytest.fixture
+def pool(tmp_path):
+    """Computer A has two drives; B has just one of them and the same key."""
+    a = _machine(tmp_path / "A")
+    a.pool_manifest = True
+    a.manifest_kinds = ("gdrive", "local")
+    for label, cap in (("one", 100), ("two", 100)):
+        a.accounts.add_local(label, cap * KB)
+    b = _machine(tmp_path / "B", a.settings.local_drives_dir)
+    b.pool_manifest = True
+    b.manifest_kinds = ("gdrive", "local")
+    one = a.accounts.get("one")
+    b.accounts._insert("local", one.label, one.external_id, None, one.settings)
+    return a, b
+
+
+def test_one_connected_drive_brings_the_rest(pool):
+    a, b = pool
+    put(a, "/f.txt", b"hello", targets=["two"])        # lives on the drive B doesn't have yet
+    a.sync()                                           # A publishes the manifest
+    r = b.sync()
+    assert r["accounts"]["connected"] == 1
+    assert sorted(x.label for x in b.accounts.list()) == ["one", "two"]
+    assert names(b) == ["f.txt"] and get(b, "/f.txt") == b"hello"   # found after connecting
+    assert b.sync()["accounts"] == {"connected": 0, "disconnected": 0, "published": 0,
+                                    "failed": []}
+
+
+def test_disconnecting_on_one_computer_does_not_come_back(pool):
+    a, b = pool
+    a.sync()
+    b.sync()
+    assert len(b.accounts.list()) == 2
+    a.disconnect("two")
+    r = a.sync()
+    assert [x.label for x in a.accounts.list()] == ["one"]      # not reconnected
+    assert r["accounts"]["connected"] == 0
+    assert b.sync()["accounts"]["disconnected"] == 1
+    assert [x.label for x in b.accounts.list()] == ["one"]
+
+
+def test_manifest_is_unreadable_without_the_key(pool, monkeypatch):
+    from cryptography.fernet import Fernet
+    a, b = pool
+    a.sync()
+    monkeypatch.setenv("UNIDRIVE_MASTER_KEY", Fernet.generate_key().decode())
+    assert b.sync()["accounts"]["connected"] == 0     # a manifest we can't decrypt is ignored
+
+
+def test_never_used_when_not_enabled(pool):
+    a, b = pool
+    a.sync()
+    b.pool_manifest = False
+    assert b.sync()["accounts"]["connected"] == 0
+    assert [x.label for x in b.accounts.list()] == ["one"]
+
+
+def test_manifest_entries_are_validated():
+    from unidrive import manifest
+    ok = {"kind": "gdrive", "external_id": "1234567890", "label": "a@b.c", "updated": 1.0,
+          "removed": False, "creds": "{}", "folder_id": "f"}
+    kinds = ("gdrive",)
+    assert manifest._valid(ok, kinds)
+    assert not manifest._valid({**ok, "kind": "local"}, kinds)             # kind not synced here
+    assert not manifest._valid({**ok, "external_id": "../etc"}, kinds)
+    assert not manifest._valid({**ok, "creds": 5}, kinds)
+    assert not manifest._valid({**ok, "creds": "x" * 30000}, kinds)
+    assert not manifest._valid({k: v for k, v in ok.items() if k != "updated"}, kinds)
+    assert manifest._valid({**ok, "removed": True, "creds": None}, kinds)  # tombstones are tiny
+    assert not manifest._valid("nope", kinds)

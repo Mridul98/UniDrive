@@ -9,6 +9,10 @@ files:
 asarUnpack:
   - resources/**
 extraResources:
+  # Optional: the Google sign-in client shipped with the app (git-ignored).
+  - from: resources
+    to: .
+    filter: ['client_secret.json']
   - from: ../dist-server
     to: unidrive-server
     filter: ['**/*']

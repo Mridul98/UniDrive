@@ -20,8 +20,9 @@ account_app = typer.Typer(help="Connect and manage the drives in the pool.", no_
 app.add_typer(account_app, name="account")
 
 
-def _drive() -> UnifiedDrive:
-    return UnifiedDrive(load_settings())
+def _drive(pool_manifest: bool = True) -> UnifiedDrive:
+    # pool_manifest: share the account list between this person's own computers.
+    return UnifiedDrive(load_settings(), pool_manifest=pool_manifest)
 
 
 def _fmt(n: float | None) -> str:
@@ -313,7 +314,7 @@ def serve(port: int = typer.Option(8765, min=0, max=65535, help=(
     from .web.app import build_hosted, create_app
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
-    drive = _drive()
+    drive = _drive(pool_manifest=not hosted)  # a shared server never shares sign-ins
     if not hosted:
         import json
         import secrets as pysecrets

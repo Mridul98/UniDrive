@@ -397,3 +397,5 @@ p { margin: 6px 0; }
 }
 .pair-actions { margin: 10px 0 4px; }
 .pair-input { width: 100%; box-sizing: border-box; margin-top: 8px; font-family: ui-monospace, Menlo, Consolas, monospace; }
+
+.pair-or { margin: 18px 0 6px; font-weight: 600; color: var(--ink-2); }

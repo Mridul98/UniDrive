@@ -61,6 +61,16 @@ export class BackendManager {
     return { cmd: 'uv', args: ['run', 'unidrive'] }
   }
 
+  /** Point the engine at the Google sign-in client shipped with the app, if there is one. */
+  private clientEnv(): Record<string, string> {
+    const candidates = [
+      join(process.resourcesPath ?? '', 'client_secret.json'),
+      join(app.getAppPath(), 'resources', 'client_secret.json')
+    ]
+    const found = candidates.find((p) => existsSync(p))
+    return found ? { UNIDRIVE_DEFAULT_CLIENT_FILE: found } : {}
+  }
+
   private corsOrigin(): string {
     return process.env['ELECTRON_RENDERER_URL'] || 'app://unidrive'
   }
@@ -78,7 +88,7 @@ export class BackendManager {
         [...args, 'serve', '--machine', '--port', '0', '--cors-origin', this.corsOrigin()],
         {
           cwd: app.getAppPath(),
-          env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' },
+          env: { ...process.env, ...this.clientEnv(), PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' },
           windowsHide: true,
           stdio: ['ignore', 'pipe', 'pipe']
         }
