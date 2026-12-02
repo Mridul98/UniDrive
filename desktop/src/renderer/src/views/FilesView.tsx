@@ -65,6 +65,30 @@ export function FilesView(): ReactNode {
     void api.accounts().then((r) => setAccounts(r.accounts)).catch(() => undefined)
   }, [api])
 
+  /* Pick up changes other computers made: the engine syncs in the background, so quietly
+     redraw the list now and then (no spinner, no lost selection) and when the window
+     regains focus. */
+  useEffect(() => {
+    if (!api) return
+    const quiet = async (): Promise<void> => {
+      if (document.hidden || modal) return
+      try {
+        const r = await api.ls(cwd)
+        const next = sortEntries(r.entries)
+        setEntries((cur) => (JSON.stringify(cur) === JSON.stringify(next) ? cur : next))
+        void refreshUsage()
+      } catch {
+        /* the next manual refresh reports problems */
+      }
+    }
+    const timer = window.setInterval(() => void quiet(), 20000)
+    window.addEventListener('focus', quiet)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('focus', quiet)
+    }
+  }, [api, cwd, modal, refreshUsage])
+
   useEffect(() => {
     if (filesTarget) setCwd(filesTarget.path)
   }, [filesTarget])
