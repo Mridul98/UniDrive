@@ -105,8 +105,11 @@ export class Api {
     return this.req<{ code: string }>('GET', '/api/pairing/code')
   }
 
-  pairingImport(code: string, replace = false): Promise<{ ok: boolean }> {
-    return this.req<{ ok: boolean }>('POST', '/api/pairing/import', { code, replace })
+  pairingImport(
+    code: string,
+    replace = false
+  ): Promise<{ ok: boolean; client_installed: boolean }> {
+    return this.req<{ ok: boolean; client_installed: boolean }>('POST', '/api/pairing/import', { code, replace })
   }
 
   /** Pick up changes made from other computers (new, renamed, moved, deleted files). */

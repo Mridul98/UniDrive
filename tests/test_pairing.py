@@ -44,3 +44,51 @@ def test_import_stores_key_and_refuses_to_replace_silently(keychain):
 def test_import_refused_when_key_comes_from_environment(master_key):
     with pytest.raises(ConfigError):
         secrets.import_key(Fernet.generate_key().decode())
+
+
+CLIENT = ("123456789012-abcdefghij0123456789abcdefghij01.apps.googleusercontent.com",
+          "GOCSPX-exampleexampleexample1234")
+
+
+def test_code_with_google_client_round_trips_and_detects_typos(master_key):
+    code = secrets.pairing_code(CLIENT)
+    assert code.startswith("UD2-") and CLIENT[1] not in code
+    p = secrets.parse_pairing(code)
+    assert (p.key, p.client_id, p.client_secret) == (master_key, *CLIENT)
+    assert secrets.parse_pairing_code(code) == master_key
+    swapped = code[:20] + ("A" if code[20] != "A" else "B") + code[21:]
+    with pytest.raises(ConfigError):
+        secrets.parse_pairing(swapped)                 # one wrong character
+    with pytest.raises(ConfigError):
+        secrets.parse_pairing(code[:-8])               # cut short
+
+
+def test_apply_pairing_installs_the_google_client(tmp_path, keychain):
+    import json
+    from unidrive.config import Settings
+    from unidrive.engine import UnifiedDrive
+    a = UnifiedDrive(Settings(home=tmp_path / "a", reserve_bytes=0, max_upload_bytes=1))
+    a.accounts.set_client_secret(json.dumps({"installed": {
+        "client_id": CLIENT[0], "client_secret": CLIENT[1]}}).encode())
+    code = a.pairing_code()
+    assert code.startswith("UD2-")
+
+    b = UnifiedDrive(Settings(home=tmp_path / "b", reserve_bytes=0, max_upload_bytes=1))
+    assert not b.accounts.client_configured()
+    other = Fernet.generate_key().decode()
+    secrets.import_key(other, replace=True)           # b starts with a different key
+    assert b.apply_pairing(code, replace=True) is True
+    assert b.accounts.client_configured()
+    assert secrets.export_key() == secrets.parse_pairing_code(code)
+    assert oct(b.settings.client_secret_path.stat().st_mode & 0o777) == "0o600"
+
+
+def test_a_code_with_a_bad_client_changes_nothing(tmp_path, keychain):
+    from unidrive.config import Settings
+    from unidrive.engine import UnifiedDrive
+    b = UnifiedDrive(Settings(home=tmp_path / "b", reserve_bytes=0, max_upload_bytes=1))
+    before = secrets.export_key()
+    code = secrets.pairing_code(("not-a-client-id", "short"))
+    with pytest.raises(ConfigError):
+        b.apply_pairing(code, replace=True)
+    assert secrets.export_key() == before

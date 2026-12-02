@@ -67,7 +67,10 @@ function ShowCodeModal({ onClose }: { onClose: () => void }): ReactNode {
         <li>
           Go to <b>Settings → Pair this computer</b> and enter the code below.
         </li>
-        <li>Sign in to the same Google accounts there. Your files appear after the first sync.</li>
+        <li>
+          Sign in to the same Google accounts there. You don't need to copy any Google files: the code
+          includes the sign-in setup. Your files appear after the first sync.
+        </li>
       </ol>
       {error ? (
         <div className="view-error">
@@ -103,9 +106,13 @@ function PairModal({ onClose }: { onClose: () => void }): ReactNode {
     setBusy(true)
     setError(null)
     try {
-      await Promise.resolve().then(() => api.pairingImport(code.trim(), replace))
+      const r = await Promise.resolve().then(() => api.pairingImport(code.trim(), replace))
       setCode('')
-      toast('Paired. Now sign in to your Google accounts here to see your files.')
+      toast(
+        r.client_installed
+          ? 'Paired. Now sign in to your Google accounts here to see your files.'
+          : 'Paired. Add your Google client file in Accounts, then sign in to your accounts.'
+      )
       void refreshUsage()
       onClose()
       go('accounts')
@@ -140,8 +147,8 @@ function PairModal({ onClose }: { onClose: () => void }): ReactNode {
       }
     >
       <p>
-        On your other computer open <b>Settings → Pair another computer</b>, show the code and
-        type it here.
+        On your other computer open <b>Settings → Pair another computer</b>, show the code, copy
+        it and paste it here. It includes your Google sign-in setup.
       </p>
       <input
         className="text-input pair-input"
@@ -149,8 +156,8 @@ function PairModal({ onClose }: { onClose: () => void }): ReactNode {
         autoComplete="off"
         spellCheck={false}
         autoFocus
-        maxLength={120}
-        placeholder="UD1-ABCD-EFGH-…"
+        maxLength={1000}
+        placeholder="Paste the pairing code (UD2-…)"
         value={code}
         onChange={(e) => setCode(e.target.value)}
         onKeyDown={(e) => e.key === 'Enter' && void submit()}

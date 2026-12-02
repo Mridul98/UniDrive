@@ -974,6 +974,37 @@ class UnifiedDrive:
             recovered += 1
         return {"recovered": recovered, "incomplete": incomplete}
 
+    # ---------------------------------------------------------------- pairing
+    def pairing_code(self) -> str:
+        """Code for another computer: this computer's key plus its Google sign-in client."""
+        from .backends import gdrive
+        client = None
+        try:
+            c = gdrive.load_client_config(self.settings.client_secret_path)["installed"]
+            client = (c["client_id"], c["client_secret"])
+        except UniDriveError:
+            pass  # no client set up here yet: the code carries the key only
+        return secrets.pairing_code(client)
+
+    def apply_pairing(self, code: str, replace: bool = False) -> bool:
+        """Adopt another computer's key (and Google sign-in client, if the code has one).
+
+        Returns True if a Google sign-in client was installed.
+        """
+        import json as _json
+        from .backends import gdrive
+        pairing = secrets.parse_pairing(code)
+        raw = None
+        if pairing.client_id:
+            raw = _json.dumps({"installed": {
+                "client_id": pairing.client_id, "client_secret": pairing.client_secret}}).encode()
+            gdrive.validate_client_config(raw)  # refuse a bad client before changing the key
+        secrets.import_key(code, replace=replace)
+        self.accounts.forget_all_backends()
+        if raw is not None:
+            self.accounts.set_client_secret(raw)
+        return raw is not None
+
     # ------------------------------------------------------------------- sync
     def sync(self, progress=lambda msg: None) -> dict:
         """Make this computer's file list match what is stored on the drives.

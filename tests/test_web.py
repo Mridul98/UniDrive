@@ -145,4 +145,5 @@ def test_pairing_endpoints(client, monkeypatch):
     r = client.post("/api/pairing/import", json={"code": code}, headers=H)
     assert r.status_code == 400 and "UNIDRIVE_MASTER_KEY" in r.json()["error"]
     monkeypatch.setattr(secrets, "import_key", lambda c, replace=False: None)
-    assert client.post("/api/pairing/import", json={"code": code}, headers=H).json() == {"ok": True}
+    assert client.post("/api/pairing/import", json={"code": code}, headers=H).json() == {
+        "ok": True, "client_installed": False}

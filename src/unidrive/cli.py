@@ -252,9 +252,8 @@ app.add_typer(key_app, name="key")
 @key_app.command("export")
 def key_export():
     """Print this computer's key so you can import it on another computer."""
-    from . import secrets as keys
-    typer.echo(_run(keys.export_key))
-    typer.secho("Anyone with this key (and access to the drives) can read your files. Store it "
+    typer.echo(_run(lambda: _drive().pairing_code()))
+    typer.secho("Anyone with this code (and access to the drives) can read your files. Store it "
                 "in a password manager; never paste it into chats, tickets or email.",
                 fg=typer.colors.YELLOW, err=True)
 
@@ -263,11 +262,12 @@ def key_export():
 def key_import(replace: bool = typer.Option(False, "--replace", help=(
         "Replace a different key already stored on this computer."))):
     """Store a key exported from another computer (typed hidden, never put in a command)."""
-    from . import secrets as keys
-    value = typer.prompt("Key", hide_input=True)
-    _run(lambda: keys.import_key(value, replace=replace))
-    typer.secho("Key stored. Now run: unidrive account add-google (for each account), "
-                "then: unidrive sync", fg=typer.colors.GREEN)
+    value = typer.prompt("Pairing code", hide_input=True)
+    d = _drive()
+    client = _run(lambda: d.apply_pairing(value, replace=replace))
+    typer.secho("Paired." + (" Google sign-in is set up too." if client else
+                             " Also run: unidrive account set-client FILE"), fg=typer.colors.GREEN)
+    typer.echo("Now run: unidrive account add-google (for each account), then: unidrive sync")
 
 
 # ---------------------------------------------------------------- maintenance

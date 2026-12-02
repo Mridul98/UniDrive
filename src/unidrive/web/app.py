@@ -109,7 +109,7 @@ class LocationsBody(BaseModel):
 
 
 class PairBody(BaseModel):
-    code: str = Field(min_length=20, max_length=120)
+    code: str = Field(min_length=20, max_length=1000)
     replace: bool = False
 
 
@@ -523,16 +523,14 @@ def create_app(drive: UnifiedDrive, token: str | None = None,
         # server's key belongs to the operator (an environment variable) and is never shown.
         @app.get("/api/pairing/code", dependencies=api)
         def pairing_code():
-            return {"code": keys.pairing_code()}
+            return {"code": drive.pairing_code()}
 
         @app.post("/api/pairing/import", dependencies=api)
         def pairing_import(body: PairBody):
             # A computer with no connected drives has nothing the old key protects,
             # so a fresh install can switch keys without a confirmation.
             replace = body.replace or not drive.accounts.list()
-            keys.import_key(body.code, replace=replace)
-            drive.accounts.forget_all_backends()
-            return {"ok": True}
+            return {"ok": True, "client_installed": drive.apply_pairing(body.code, replace)}
 
     @app.post("/api/sync", dependencies=api)
     def sync_now():

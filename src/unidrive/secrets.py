@@ -14,8 +14,11 @@ from the same master key (see crypto.py).
 from __future__ import annotations
 
 import base64
+import hashlib
+import json
 import os
 import threading
+from dataclasses import dataclass
 
 import keyring
 from cryptography.fernet import Fernet, InvalidToken
@@ -62,7 +65,15 @@ def _key_string() -> str:
         return _keychain_key
 
 
-_PAIR_PREFIX = "UD1-"
+_PAIR_PREFIX = "UD1-"      # key only
+_PAIR_PREFIX_V2 = "UD2-"   # key + the Google sign-in client, with a checksum
+
+
+@dataclass(frozen=True)
+class Pairing:
+    key: str
+    client_id: str | None = None
+    client_secret: str | None = None
 
 
 def export_key() -> str:
@@ -70,25 +81,56 @@ def export_key() -> str:
     return _key_string()
 
 
-def pairing_code() -> str:
-    """The master key as a readable code (UD1-ABCD-EFGH-…) to type on another computer."""
-    raw = base64.urlsafe_b64decode(_key_string().encode("ascii"))
+def _group(raw: bytes) -> str:
     text = base64.b32encode(raw).decode("ascii").rstrip("=")
-    return _PAIR_PREFIX + "-".join(text[i:i + 4] for i in range(0, len(text), 4))
+    return "-".join(text[i:i + 4] for i in range(0, len(text), 4))
+
+
+def _ungroup(body: str) -> bytes:
+    body = body.replace("-", "").upper()
+    return base64.b32decode(body + "=" * (-len(body) % 8))
+
+
+def pairing_code(client: tuple[str, str] | None = None) -> str:
+    """The master key (and optionally the Google sign-in client) as a code to enter on
+    another computer. With a client: UD2-… (checksummed, because it is long)."""
+    raw = base64.urlsafe_b64decode(_key_string().encode("ascii"))
+    if client is None:
+        return _PAIR_PREFIX + _group(raw)
+    body = raw + json.dumps({"i": client[0], "s": client[1]}, separators=(",", ":")).encode()
+    return _PAIR_PREFIX_V2 + _group(body + hashlib.sha256(body).digest()[:4])
+
+
+def parse_pairing(code: str) -> Pairing:
+    """Read a pairing code (UD1-/UD2-…) or a raw key. Raises ConfigError if it is invalid."""
+    bad = ConfigError("That is not a valid pairing code. Check it and try again.")
+    text = "".join(code.split())
+    client_id = client_secret = None
+    try:
+        upper = text.upper()
+        if upper.startswith(_PAIR_PREFIX):
+            text = base64.urlsafe_b64encode(_ungroup(text[len(_PAIR_PREFIX):])).decode("ascii")
+        elif upper.startswith(_PAIR_PREFIX_V2):
+            raw = _ungroup(text[len(_PAIR_PREFIX_V2):])
+            body, check = raw[:-4], raw[-4:]
+            if len(body) <= 32 or hashlib.sha256(body).digest()[:4] != check:
+                raise bad  # a mistyped or truncated code
+            extra = json.loads(body[32:].decode("utf-8"))
+            client_id, client_secret = extra["i"], extra["s"]
+            if not (isinstance(client_id, str) and isinstance(client_secret, str)):
+                raise bad
+            text = base64.urlsafe_b64encode(body[:32]).decode("ascii")
+        Fernet(text.encode("ascii"))
+    except ConfigError:
+        raise
+    except (ValueError, UnicodeError, TypeError, KeyError):
+        raise bad from None
+    return Pairing(text, client_id, client_secret)
 
 
 def parse_pairing_code(code: str) -> str:
-    """Accept a pairing code (UD1-…) or a raw key and return the key. Raises ConfigError."""
-    text = "".join(code.split())
-    try:
-        if text.upper().startswith(_PAIR_PREFIX):
-            body = text[len(_PAIR_PREFIX):].replace("-", "").upper()
-            raw = base64.b32decode(body + "=" * (-len(body) % 8))
-            text = base64.urlsafe_b64encode(raw).decode("ascii")
-        Fernet(text.encode("ascii"))
-    except (ValueError, UnicodeEncodeError, TypeError):
-        raise ConfigError("That is not a valid pairing code. Check it and try again.") from None
-    return text
+    """Just the key from a pairing code (or raw key). Raises ConfigError."""
+    return parse_pairing(code).key
 
 
 def import_key(key: str, replace: bool = False) -> None:
