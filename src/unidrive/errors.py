@@ -45,6 +45,10 @@ class ConfigError(UniDriveError):
     pass
 
 
+class KeyConflict(ConfigError):
+    """This computer already has a different encryption key."""
+
+
 class AuthExpired(UniDriveError):
     """The account's Google sign-in expired or was revoked; it must be reconnected."""
 

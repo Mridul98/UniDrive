@@ -387,3 +387,22 @@ p { margin: 6px 0; }
 }
 .empty h3 { margin: 4px 0 0; font-size: 15px; color: var(--ink); }
 .empty p { margin: 0; max-width: 420px; }
+
+/* pairing */
+.pair-steps { margin: 0 0 12px; padding-left: 20px; color: var(--ink-2); line-height: 1.6; }
+.pair-code {
+  font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 15px; letter-spacing: 0.04em;
+  word-break: break-all; user-select: all; padding: 12px 14px; border-radius: 8px;
+  background: var(--track); border: 1px solid var(--ring);
+}
+.pair-actions { margin: 10px 0 4px; }
+.pair-input { width: 100%; box-sizing: border-box; margin-top: 8px; font-family: ui-monospace, Menlo, Consolas, monospace; }
+
+.pair-or { margin: 18px 0 6px; font-weight: 600; color: var(--ink-2); }
+
+/* computers list */
+.computers { margin-top: 14px; border-top: 1px solid var(--ring); padding-top: 12px; }
+.computers h4 { margin: 0 0 8px; font-size: 13px; color: var(--ink-2); }
+.computer-row { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
+.computer-main { flex: 1; min-width: 0; }
+.badge { font-size: 11px; padding: 1px 7px; border-radius: 99px; background: var(--track); color: var(--ink-2); margin-left: 6px; }

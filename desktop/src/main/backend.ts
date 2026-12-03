@@ -61,6 +61,16 @@ export class BackendManager {
     return { cmd: 'uv', args: ['run', 'unidrive'] }
   }
 
+  /** Point the engine at the Google sign-in client shipped with the app, if there is one. */
+  private clientEnv(): Record<string, string> {
+    const candidates = [
+      join(process.resourcesPath ?? '', 'client_secret.json'),
+      join(app.getAppPath(), 'resources', 'client_secret.json')
+    ]
+    const found = candidates.find((p) => existsSync(p))
+    return found ? { UNIDRIVE_DEFAULT_CLIENT_FILE: found } : {}
+  }
+
   private corsOrigin(): string {
     return process.env['ELECTRON_RENDERER_URL'] || 'app://unidrive'
   }
@@ -77,8 +87,10 @@ export class BackendManager {
         cmd,
         [...args, 'serve', '--machine', '--port', '0', '--cors-origin', this.corsOrigin()],
         {
-          cwd: app.getAppPath(),
-          env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' },
+          // Inside the packaged app, getAppPath() is app.asar (a file, not a folder), which makes
+          // spawn fail with ENOENT; run from the user's home folder instead.
+          cwd: app.isPackaged ? app.getPath('home') : app.getAppPath(),
+          env: { ...process.env, ...this.clientEnv(), PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' },
           windowsHide: true,
           stdio: ['ignore', 'pipe', 'pipe']
         }
@@ -88,6 +100,11 @@ export class BackendManager {
       return
     }
     this.proc = proc
+    // A missing or unrunnable engine reports here, not through the try/catch above.
+    proc.on('error', (err) => {
+      if (this.proc === proc) this.proc = null
+      this.emit('crashed', `Could not start the UniDrive engine (${cmd}): ${err.message}`)
+    })
 
     let readyLine: string | null = null
     const tail: string[] = []

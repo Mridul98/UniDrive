@@ -61,9 +61,11 @@ class LocalBackend:
         data["description"] = description
         meta.write_text(json.dumps(data))
 
-    def list_objects(self) -> Iterator[RemoteObject]:
+    def list_objects(self, only: dict[str, str] | None = None) -> Iterator[RemoteObject]:
         for p in self.root.iterdir():
             if p.is_file() and _ID_RE.fullmatch(p.name):
                 meta = json.loads(p.with_suffix(".meta").read_text())
-                yield RemoteObject(p.name, p.stat().st_size, meta.get("properties", {}),
-                                   meta.get("description", ""))
+                props = meta.get("properties", {})
+                if only and any(props.get(k) != v for k, v in only.items()):
+                    continue
+                yield RemoteObject(p.name, p.stat().st_size, props, meta.get("description", ""))

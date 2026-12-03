@@ -8,7 +8,14 @@ import type {
   Usage
 } from './types'
 
-export class ApiError extends Error {}
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public status = 0
+  ) {
+    super(message)
+  }
+}
 
 async function errorText(res: Response): Promise<string> {
   try {
@@ -41,7 +48,7 @@ export class Api {
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined
     })
-    if (!res.ok) throw new ApiError(await errorText(res))
+    if (!res.ok) throw new ApiError(await errorText(res), res.status)
     return (await res.json()) as T
   }
 
@@ -93,6 +100,80 @@ export class Api {
     return this.req<Job>('POST', '/api/locations', { path, account_ids: accountIds })
   }
 
+  /** The pairing code that lets another of your computers read your files. Keep it private. */
+  pairingCode(): Promise<{ code: string }> {
+    return this.req<{ code: string }>('GET', '/api/pairing/code')
+  }
+
+  pairingImport(
+    code: string,
+    replace = false
+  ): Promise<{ ok: boolean; client_installed: boolean }> {
+    return this.req<{ ok: boolean; client_installed: boolean }>('POST', '/api/pairing/import', { code, replace })
+  }
+
+  keyBackup(): Promise<{ confirmed: boolean; has_files: boolean }> {
+    return this.req('GET', '/api/pairing/backup')
+  }
+
+  confirmKeyBackup(): Promise<{ ok: boolean }> {
+    return this.req<{ ok: boolean }>('POST', '/api/pairing/backup/confirm', {})
+  }
+
+  devices(): Promise<{
+    devices: { id: string; name: string; platform: string; added_at: number; last_seen: number; this: boolean }[]
+    enabled: boolean
+  }> {
+    return this.req('GET', '/api/devices')
+  }
+
+  passphraseStatus(): Promise<{ set: boolean; found: number }> {
+    return this.req('GET', '/api/passphrase')
+  }
+
+  setPassphrase(passphrase: string): Promise<{ ok: boolean; written: number }> {
+    return this.req('POST', '/api/passphrase/set', { passphrase })
+  }
+
+  unlockWithPassphrase(passphrase: string): Promise<{ ok: boolean }> {
+    return this.req('POST', '/api/passphrase/unlock', { passphrase })
+  }
+
+  removePassphrase(): Promise<{ ok: boolean; removed: number }> {
+    return this.req('POST', '/api/passphrase/remove', {})
+  }
+
+  /** New computer: ask your other computer to let this one in. */
+  pairingJoin(): Promise<{ id: string; code: string }> {
+    return this.req<{ id: string; code: string }>('POST', '/api/pairing/join', {})
+  }
+
+  pairingJoinStatus(replace = false): Promise<{ status: 'waiting' | 'approved' | 'expired' | 'none' }> {
+    return this.req('GET', '/api/pairing/join/status?replace=' + (replace ? 'true' : 'false'))
+  }
+
+  pairingJoinCancel(): Promise<{ ok: boolean }> {
+    return this.req<{ ok: boolean }>('POST', '/api/pairing/join/cancel', {})
+  }
+
+  /** Computers waiting to be let in (shown on a computer that already has the key). */
+  pairingRequests(): Promise<{ requests: { id: string; name: string }[] }> {
+    return this.req('GET', '/api/pairing/requests')
+  }
+
+  pairingApprove(id: string, code: string): Promise<{ ok: boolean }> {
+    return this.req<{ ok: boolean }>('POST', '/api/pairing/approve', { id, code })
+  }
+
+  pairingDeny(id: string): Promise<{ ok: boolean }> {
+    return this.req<{ ok: boolean }>('POST', '/api/pairing/deny', { id })
+  }
+
+  /** Pick up changes made from other computers (new, renamed, moved, deleted files). */
+  sync(): Promise<Job> {
+    return this.req<Job>('POST', '/api/sync')
+  }
+
   job(id: string): Promise<Job> {
     return this.req<Job>('GET', `/api/jobs/${id}`)
   }
@@ -119,22 +200,50 @@ export class Api {
     targets: string[],
     overwrite: boolean,
     onProgress?: (loaded: number, total: number) => void,
-    register?: (xhr: XMLHttpRequest) => void
+    register?: (xhr: XMLHttpRequest) => void,
+    onStored?: (stored: number, total: number) => void
   ): Promise<Entry> {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest()
+      const uploadId = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) =>
+        b.toString(16).padStart(2, '0')
+      ).join('')
+      let timer: ReturnType<typeof setInterval> | null = null
+      const stopPolling = (): void => {
+        if (timer) clearInterval(timer)
+        timer = null
+      }
       register?.(xhr)
       const fd = new FormData()
       fd.append('file', file, file.name)
       fd.append('dir', dir)
       fd.append('overwrite', overwrite ? 'true' : 'false')
       fd.append('targets', targets.join(','))
+      fd.append('upload_id', uploadId)
       xhr.open('POST', this.url('/api/upload'))
       xhr.setRequestHeader('X-UniDrive-Token', this.token)
       xhr.upload.onprogress = (e) => {
         if (e.lengthComputable) onProgress?.(e.loaded, e.total)
       }
+      // The bar above only covers the copy to the engine on this computer. Once that is done,
+      // ask the engine how much it has actually stored on the drives.
+      xhr.upload.onload = () => {
+        if (!onStored || timer) return
+        timer = setInterval(() => {
+          fetch(this.url('/api/upload/progress?id=' + uploadId), {
+            headers: { 'X-UniDrive-Token': this.token }
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((p: { sent: number; total: number } | null) => {
+              if (p && p.total > 0 && timer) onStored(p.sent, p.total)
+            })
+            .catch(() => {
+              /* the next tick tries again */
+            })
+        }, 700)
+      }
       xhr.onload = () => {
+        stopPolling()
         if (xhr.status >= 200 && xhr.status < 300) {
           try {
             resolve(JSON.parse(xhr.responseText) as Entry)
@@ -147,8 +256,14 @@ export class Api {
           )
         }
       }
-      xhr.onerror = () => reject(new ApiError('Upload failed (network error).'))
-      xhr.onabort = () => reject(new ApiError('Upload cancelled.'))
+      xhr.onerror = () => {
+        stopPolling()
+        reject(new ApiError('Upload failed (network error).'))
+      }
+      xhr.onabort = () => {
+        stopPolling()
+        reject(new ApiError('Upload cancelled.'))
+      }
       xhr.send(fd)
     })
   }

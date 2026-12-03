@@ -33,7 +33,7 @@ from importlib.resources import files
 from pathlib import Path
 
 from fastapi import (Depends, FastAPI, File, Form, Header, HTTPException, Path as PathParam,
-                     Request, UploadFile)
+                     Query, Request, UploadFile)
 from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, RedirectResponse,
                                Response)
 from pydantic import BaseModel, Field
@@ -44,6 +44,7 @@ from .. import paths
 from ..config import HostedConfig
 from ..engine import UnifiedDrive
 from ..errors import (AlreadyExists, ConfigError, DirectoryNotEmpty, InsufficientSpace,
+                      KeyConflict,
                       IntegrityError, InvalidPath, IsADirectory, NoAccounts, NotADirectory,
                       NotFound, UniDriveError)
 from ..jobs import JobManager
@@ -55,11 +56,12 @@ audit = logging.getLogger("unidrive.audit")
 _STATUS = {
     InvalidPath: 400, NotADirectory: 400, IsADirectory: 400, NotFound: 404,
     AlreadyExists: 409, DirectoryNotEmpty: 409, NoAccounts: 409,
-    InsufficientSpace: 507, IntegrityError: 502, ConfigError: 400,
+    InsufficientSpace: 507, IntegrityError: 502, ConfigError: 400, KeyConflict: 409,
 }
 
 _ACCOUNT_ID = r"^[0-9a-f]{12}$"
 _JOB_ID = r"^[0-9a-f]{32}$"
+_UPLOAD_ID = r"^[0-9a-f]{16,32}$"
 _SIGNIN_TIMEOUT_SECONDS = 300
 _SMALL_UPLOAD_PATHS = {"/api/setup/client": 64 * 1024}
 SESSION_COOKIE = "__Host-unidrive_session"
@@ -106,6 +108,28 @@ class LocationsBody(BaseModel):
     account_ids: list[str] = Field(min_length=1, max_length=50)
 
 
+class PairBody(BaseModel):
+    code: str = Field(min_length=20, max_length=1000)
+    replace: bool = False
+
+
+class JoinBody(BaseModel):
+    device_name: str | None = Field(default=None, max_length=80)
+
+
+class ApproveBody(BaseModel):
+    id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    code: str = Field(max_length=20)
+
+
+class PassphraseBody(BaseModel):
+    passphrase: str = Field(min_length=1, max_length=200)
+
+
+class DenyBody(BaseModel):
+    id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
 class MemberBody(BaseModel):
     email: str = Field(min_length=3, max_length=254)
 
@@ -145,6 +169,8 @@ def create_app(drive: UnifiedDrive, token: str | None = None,
     app = FastAPI(title="UniDrive", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.token = token
     jobs = JobManager()
+    upload_progress: dict[str, dict] = {}  # upload id -> {sent, total, at}
+    upload_lock = threading.Lock()
     users = hosted.users if hosted else None
     allowed_hosts = [hosted.config.host] if hosted else ["127.0.0.1", "localhost"]
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
@@ -390,7 +416,8 @@ def create_app(drive: UnifiedDrive, token: str | None = None,
 
     @app.post("/api/upload", dependencies=api)
     def upload(file: UploadFile = File(...), dir: str = Form("/", max_length=paths.MAX_PATH_LEN),
-               overwrite: bool = Form(False), targets: str = Form("", max_length=700)):
+               overwrite: bool = Form(False), targets: str = Form("", max_length=700),
+               upload_id: str = Form("", max_length=32)):
         # The client filename is only used as a logical display name in the catalog,
         # after validation; nothing is ever written to disk or Drive under that name.
         name = paths.validate_name(os.path.basename(file.filename or ""))
@@ -405,7 +432,32 @@ def create_app(drive: UnifiedDrive, token: str | None = None,
         ids = [t for t in targets.split(",") if t]
         if any(not re.fullmatch(_ACCOUNT_ID, t) for t in ids):
             raise InvalidPath("Invalid account selection.")
-        return drive.put(dest, f, size, overwrite=overwrite, targets=ids or None).to_dict()
+        if upload_id and not re.fullmatch(_UPLOAD_ID, upload_id):
+            raise InvalidPath("Invalid upload id.")
+
+        def report(done: int, total: int) -> None:
+            if not upload_id:
+                return
+            with upload_lock:
+                cur = upload_progress.get(upload_id)
+                if cur is None:
+                    now = time.time()
+                    for k in [k for k, v in upload_progress.items() if now - v["at"] > 3600]:
+                        del upload_progress[k]
+                    if len(upload_progress) >= 500:
+                        return
+                    cur = upload_progress[upload_id] = {"sent": 0, "total": total, "at": now}
+                cur["sent"] = max(cur["sent"], done)  # a retry never moves the bar back
+                cur["total"], cur["at"] = total, time.time()
+
+        return drive.put(dest, f, size, overwrite=overwrite, targets=ids or None,
+                         progress=report).to_dict()
+
+    @app.get("/api/upload/progress", dependencies=api)
+    def upload_status(id: str = Query(pattern=_UPLOAD_ID)):
+        with upload_lock:
+            cur = upload_progress.get(id)
+            return {"sent": cur["sent"], "total": cur["total"]} if cur else {"sent": 0, "total": 0}
 
     @app.get("/api/download", dependencies=api)
     def download(path: str):
@@ -464,6 +516,8 @@ def create_app(drive: UnifiedDrive, token: str | None = None,
             # Reconnecting a previously disconnected account brings its files back.
             restored = drive.restore_detached(acct.id,
                                               progress=lambda m: setattr(job, "message", m))
+            # A new computer picks up the files other computers already stored here.
+            drive.sync(progress=lambda m: setattr(job, "message", m))
             return {"id": acct.id, "label": acct.label, **restored}
 
         # A sign-in whose tab was closed has no way to report back; starting a new
@@ -507,6 +561,89 @@ def create_app(drive: UnifiedDrive, token: str | None = None,
 
         job = jobs.start("locations", work, "Another file's locations are being updated. "
                                             "Please wait a moment.")
+        return job.to_dict()
+
+    if hosted is None:
+        # Pairing moves the encryption key between this person's own computers. A hosted
+        # server's key belongs to the operator (an environment variable) and is never shown.
+        @app.get("/api/pairing/code", dependencies=api)
+        def pairing_code():
+            return {"code": drive.pairing_code()}
+
+        @app.post("/api/pairing/import", dependencies=api)
+        def pairing_import(body: PairBody):
+            # A computer that has stored no files has nothing its old key protects, so a
+            # fresh install can switch keys without a confirmation.
+            replace = body.replace or not drive.has_stored_files()
+            return {"ok": True, "client_installed": drive.apply_pairing(body.code, replace)}
+
+    if hosted is None:
+        # Add a computer by approval: the new one asks, one that has the key approves.
+        @app.get("/api/pairing/backup", dependencies=api)
+        def key_backup_status():
+            return drive.key_backup_status()
+
+        @app.post("/api/pairing/backup/confirm", dependencies=api)
+        def key_backup_confirm():
+            drive.confirm_key_backup()
+            return {"ok": True}
+
+        @app.get("/api/passphrase", dependencies=api)
+        def passphrase_status():
+            return drive.passphrase_status()
+
+        @app.post("/api/passphrase/set", dependencies=api)
+        def passphrase_set(body: PassphraseBody):
+            return {"ok": True, "written": drive.set_passphrase(body.passphrase)}
+
+        @app.post("/api/passphrase/unlock", dependencies=api)
+        def passphrase_unlock(body: PassphraseBody):
+            drive.unlock_with_passphrase(body.passphrase)
+            return {"ok": True}
+
+        @app.post("/api/passphrase/remove", dependencies=api)
+        def passphrase_remove():
+            return {"ok": True, "removed": drive.remove_passphrase()}
+
+        @app.get("/api/devices", dependencies=api)
+        def devices_list():
+            return {"devices": drive.computers(), "enabled": drive.pool_manifest}
+
+        @app.post("/api/pairing/join", dependencies=api)
+        def pairing_join(body: JoinBody):
+            import socket
+            return drive.pair_request(body.device_name or socket.gethostname())
+
+        @app.get("/api/pairing/join/status", dependencies=api)
+        def pairing_join_status(replace: bool = False):
+            return drive.pair_check(replace)
+
+        @app.post("/api/pairing/join/cancel", dependencies=api)
+        def pairing_join_cancel():
+            drive.pair_cancel()
+            return {"ok": True}
+
+        @app.get("/api/pairing/requests", dependencies=api)
+        def pairing_requests():
+            return {"requests": [{"id": r["id"], "name": r["name"]}
+                                 for r in drive.pair_requests()]}
+
+        @app.post("/api/pairing/approve", dependencies=api)
+        def pairing_approve(body: ApproveBody):
+            drive.pair_approve(body.id, body.code)
+            return {"ok": True}
+
+        @app.post("/api/pairing/deny", dependencies=api)
+        def pairing_deny(body: DenyBody):
+            drive.pair_deny(body.id)
+            return {"ok": True}
+
+    @app.post("/api/sync", dependencies=api)
+    def sync_now():
+        def work(job):
+            return drive.sync(progress=lambda m: setattr(job, "message", m))
+
+        job = jobs.start("sync", work, "A sync is already running.")
         return job.to_dict()
 
     @app.get("/api/jobs/{job_id}", dependencies=api)

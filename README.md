@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.svg" width="88" alt="UniDrive logo">
+  <img src="assets/logo.jpg" width="120" alt="UniDrive logo">
 </p>
 
 <h1 align="center">UniDrive</h1>
@@ -8,9 +8,14 @@ Proof of concept</p>
 
 ---
 
-UniDrive pools several Google Drive accounts into **one drive** with a simple web app.
+UniDrive pools several Google Drive accounts into **one drive**, as a desktop app (macOS and
+Windows) or in your browser.
 Upload, download, rename, move and delete files as if everything lived in one place, with
 no logging into each account and no manual bookkeeping of which drive still has space.
+
+**There is no server.** Your Google Drives are the only shared state. Install UniDrive on any
+computer, unlock it with your key (or passphrase), and every file is there. Nothing runs in
+the cloud and nothing is hosted for you.
 
 ![Files view](docs/screenshots/files.png)
 
@@ -28,9 +33,14 @@ no logging into each account and no manual bookkeeping of which drive still has 
 - **Storage insights.** Combined capacity, space used **by file type** (images, videos,
   documents, …), how full each account is, and your largest files.
 - **Integrity checks.** Every stored piece is SHA-256 verified when downloaded.
-- **Recoverable.** If the local file list is lost, `unidrive rebuild` restores it from the drives.
-- **Share it with others (hosted mode).** Run UniDrive on a server and invite people by email.
-  They sign in with Google, share one folder tree, and add their own Google storage to the pool.
+- **Nothing is stuck on one computer.** The file list on each computer is only a cache: it is
+  rebuilt from the drives (`unidrive sync`, or `rebuild`), so losing a computer loses no files.
+- **Live upload progress.** The bar first shows the file being read, then the real upload to
+  your drives, so it only says *Done* when your file is safely stored.
+- **Use it on several computers, no server.** The drives are the shared state: every computer
+  sees every file. Add a computer with a passphrase, a pairing code, or by approving it from
+  another computer (see *Using more than one computer*).
+- **Desktop app.** Installable on macOS and Windows with its own built-in engine (no Python needed).
 - **Encrypted pieces.** Every stored piece and its metadata is encrypted (AES-256-GCM), so
   whoever owns a Google account in the pool sees only unreadable pieces, never your files or
   file names.
@@ -41,17 +51,25 @@ no logging into each account and no manual bookkeeping of which drive still has 
 ## How it works
 
 ```
-   Web app  /  CLI
+   Desktop app / Web app / CLI          (on each of your computers)
           │
           ▼
-   UniDrive engine ───► catalog.db   (folder tree + where each file's pieces live)
+   UniDrive engine ───► local cache      (folder tree; rebuilt from the drives at any time)
           │
    ┌──────┼──────────────┐
    ▼      ▼              ▼
- Google  Google   …   Google          each holds a "UniDrive storage (managed - do not edit)"
- acct 1  acct 2       acct N          folder of randomly named pieces
+ Google  Google   …   Google          the source of truth: each holds a "UniDrive storage
+ acct 1  acct 2       acct N          (managed - do not edit)" folder of encrypted pieces,
+                                      plus an encrypted account list
 ```
 
+- **The drives are the source of truth.** Each stored piece carries its own encrypted
+  description (path, size, checksum), so any computer with the key can read the drives and
+  rebuild the whole folder tree. Computers sync with each other through the drives, never
+  through a server.
+- **Same Google client everywhere.** UniDrive only sees files it created, so every computer
+  must sign in through the same Google OAuth client. The pairing code carries it, or ship it
+  built into the app.
 - Folders exist only in UniDrive's catalog. In Google Drive you'll just see one folder of
   randomly named pieces. **Manage files through UniDrive, not the Drive website.**
 - UniDrive uses Google's narrowest Drive permission (`drive.file`): it can only see files it
@@ -61,9 +79,23 @@ no logging into each account and no manual bookkeeping of which drive still has 
 
 ## Getting started
 
-### Requirements
+### Install the desktop app
 
-- macOS (uses the Keychain to protect sign-ins), Python 3.11+, and [uv](https://docs.astral.sh/uv/)
+Download the installer from the [Releases page](../../releases): `UniDrive-x.y.z-arm64.dmg`
+for Apple Silicon Macs, or the Windows `UniDrive Setup x.y.z.exe` when one is attached.
+The app is **unsigned**, so the first launch needs one extra step:
+
+- **macOS:** drag UniDrive to Applications, then right-click it and choose **Open**. If macOS
+  says the app is *damaged* or won't open, run `xattr -cr /Applications/UniDrive.app` in
+  Terminal and open it again (this removes the "downloaded from the internet" flag).
+- **Windows:** on the "Windows protected your PC" screen choose **More info → Run anyway**.
+
+The release build has the Google sign-in client built in, so you can go straight to connecting your Google accounts (Step 2 below), with no Google Cloud setup. If you're the one building the app for
+others, see *Build the desktop app*.
+
+### Requirements (to run from source)
+
+- macOS or Windows (the OS keychain protects sign-ins), Python 3.11+, and [uv](https://docs.astral.sh/uv/)
 - Google Chrome or another browser
 - One or more Google accounts. Personal Gmail accounts work best: company Google Workspace
   accounts may block apps that haven't been approved by an admin.
@@ -73,6 +105,8 @@ git clone <this repo>
 cd unified_storage_system
 uv sync
 ```
+
+To run the desktop app from source: `cd desktop && npm install && npm run dev`.
 
 ### Try it first with simulated drives (no Google setup)
 
@@ -133,75 +167,12 @@ and by account.
 
 ---
 
-## Run it as a shared server (hosted mode)
-
-In hosted mode UniDrive runs on a server and several people use it from their browsers:
-
-- **Members sign in with Google.** Only invited email addresses get in. Admins (set in the
-  server configuration) invite and remove people in the **Members** tab.
-- **One shared drive.** Every member sees and edits the same folder tree.
-- **Everyone can add storage.** In **Accounts**, each member connects their own Google
-  account(s). Members can pause or disconnect only the accounts *they* added; admins can
-  manage all of them. Removing a member disconnects their accounts (files stay in them).
-
-### 1. Google Cloud: a "Web application" client
-
-Use the same Google Cloud project as before (Drive API enabled):
-
-1. *Credentials → Create credentials → OAuth client ID*, type **Web application**.
-   Under **Authorized redirect URIs** add `https://YOUR-DOMAIN/auth/callback`. Download the JSON.
-2. *OAuth consent screen → Data access:* make sure these scopes are listed: `openid`,
-   `…/auth/userinfo.email` and `…/auth/drive.file`.
-3. *Audience:* while the app is in **Testing**, add **every member's Gmail and every Gmail
-   they'll connect** as a Test user (Google allows up to 100), and sign-ins expire after 7 days.
-   To let anyone you invite join without that step, **publish** the app. `drive.file` is
-   one of Google's non-sensitive scopes, so publishing doesn't need a security assessment;
-   Google may still review the app's name and logo.
-
-### 2. Configuration
-
-| Variable | Example | Meaning |
-|---|---|---|
-| `UNIDRIVE_PUBLIC_URL` | `https://drive.example.com` | The site's address (must be `https://`) |
-| `UNIDRIVE_ADMIN_EMAILS` | `you@gmail.com` | Comma-separated admins; always allowed in |
-| `UNIDRIVE_GOOGLE_CLIENT_FILE` | `/secrets/client.json` | The Web application JSON from step 1 |
-| `UNIDRIVE_MASTER_KEY` | *(from `unidrive generate-key`)* | Encrypts sign-ins and every stored piece |
-| `PORT` | `8080` | Port to listen on behind the platform's HTTPS |
-| `FORWARDED_ALLOW_IPS` | `127.0.0.1` | Address of the HTTPS proxy in front of UniDrive |
-
-> **Back up the master key** somewhere safe (e.g. a password manager). Without it, the
-> files stored in the pool can't be decrypted. Keep it and the client file in the hosting
-> platform's secret manager, never in the repo or the image.
-
-### 3. Deploy
-
-```bash
-docker build -t unidrive .
-docker run -d --name unidrive -p 127.0.0.1:8080:8080 \
-  -v unidrive-data:/data \
-  -v /path/to/client.json:/secrets/client.json:ro \
-  -e UNIDRIVE_PUBLIC_URL=https://drive.example.com \
-  -e UNIDRIVE_ADMIN_EMAILS=you@gmail.com \
-  -e UNIDRIVE_GOOGLE_CLIENT_FILE=/secrets/client.json \
-  -e UNIDRIVE_MASTER_KEY="$(cat master.key)" \
-  unidrive
-```
-
-Put an HTTPS reverse proxy in front (e.g. Caddy: `drive.example.com { reverse_proxy 127.0.0.1:8080 }`).
-Requirements for any host: **HTTPS**, a **persistent disk** mounted at `/data` (the
-catalog is a SQLite file), and **exactly one running instance**. A small VM, or a platform
-with persistent volumes, fits; scale-to-zero platforms without a disk (e.g. plain Cloud Run)
-do not.
-
----
-
 ## Command-line reference
 
 | Command | What it does |
 |---|---|
 | `unidrive serve` | Start the web app (this computer only) |
-| `unidrive serve --hosted` | Start as a shared server (see *hosted mode*) |
-| `unidrive generate-key` | Create a master key for a hosted server |
+| `unidrive sync` | Read the drives now and update this computer's file list |
 | `unidrive ls [/path]` | List a folder |
 | `unidrive put FILE [/dest]` | Upload (`--overwrite` to replace; `--to ACCOUNT` one or more times to choose accounts) |
 | `unidrive place PATH --to A [--to B]` | Keep one full copy of a file on each chosen account |
@@ -220,6 +191,69 @@ do not.
 | `unidrive gc` | Retry cleanup of pieces whose deletion failed |
 
 Prefix any command with `uv run` (or activate `.venv`).
+
+### Using more than one computer
+
+No server is involved: the Google Drives themselves are the shared state. Syncing never
+deletes anything from a drive, and a computer that can't reach a drive keeps what it knows
+about that drive's files.
+
+#### Why pairing is needed
+
+Signing in to Google gives a computer access to your **encrypted** pieces, but not the **key**
+that opens them. The key is never stored on the drives in plain form (otherwise anyone with
+access to a Google account could read your files). *Pairing* is simply the safe way to hand
+that key to a new computer. Some examples:
+
+| Scenario | What happens |
+|---|---|
+| **You get a new laptop.** You sign in to Google there. | It sees the pool's encrypted pieces but can't open them, so you see no files yet. Pair it (approve from your old computer, enter your passphrase, or paste your code) and every file appears. |
+| **Someone gets into one of your Google accounts** (stolen password, or you shared the account). | They see only random-looking pieces with unreadable names. Without the key they can't read or even list your files. This is the protection pairing gives you. |
+| **Your only computer is stolen or broken.** | Install UniDrive on a new computer, sign in, and unlock with your passphrase or your saved pairing code. Nothing was stored only on the old computer, so no file is lost. |
+| **You never set a passphrase or saved a code, and every computer is lost.** | The files can't be opened by anyone, including us. That's why the app reminds you to back up your code until you confirm. |
+| **A new computer has no Google client file.** | A `UD2-…` pairing code carries the Google client too, so the new computer needs no setup. |
+
+- **Sync.** Every computer reads the drives (every 60 s, or Refresh/F5) so new, renamed, moved
+  and deleted files appear everywhere. `unidrive sync` does it by hand.
+- **Passphrase (easiest on a new computer).** *Settings → Set passphrase* locks a copy of your key
+  with a passphrase (scrypt + AES-256-GCM) and stores it on your drives; your files are not
+  re-encrypted. On a new computer, sign in to Google, open *Settings → Pair this computer* and
+  type the passphrase. Use a long one (14+ characters): anyone who gets into a Google account
+  could try to guess it offline. A forgotten passphrase can't be recovered, but the other ways in
+  below still work.
+- **Add a computer.** On the new computer connect one Google account, then open
+  *Settings → Pair this computer → Ask my other computer*. The other computer shows
+  "wants to join"; type the code shown on the new screen to approve. The key travels
+  encrypted through the drive (X25519 + AES-256-GCM). The rest of your accounts connect
+  themselves from an encrypted *pool manifest* kept on the drives.
+- **Without the other computer.** *Pair another computer → Show code* gives a pairing code
+  (`UD1-…`, or `UD2-…` when it also carries your own Google client). Paste it on the new
+  computer, or use `unidrive key export` / `unidrive key import`.
+- **See your computers.** *Settings → Your other computers* lists every computer using your
+  files. (Removing a computer isn't offered yet. To cut off a lost one, remove UniDrive's access
+  at myaccount.google.com/permissions.)
+- **Back up the code.** If every computer is lost and the code isn't saved, the files can't be
+  opened. The app reminds you until you confirm you saved it.
+- **Google client.** Put a Desktop-app `client_secret.json` at `desktop/resources/` (git-ignored)
+  to ship it with the app, or set `UNIDRIVE_DEFAULT_CLIENT_FILE`; people then never create
+  their own. Publish the OAuth consent screen ("In production") so sign-ins don't expire.
+
+### Build the desktop app
+
+The installer bundles the Python engine, so build the engine first, **on the OS you are
+building for** (a Windows `.exe` must be built on Windows), and rebuild it after any Python change:
+
+```bash
+uv run --with pyinstaller python scripts/build_server.py     # creates dist-server/
+cd desktop && npm install
+npm run dist:mac        # macOS (Apple Silicon): desktop/release/UniDrive-x.y.z-arm64.dmg
+npm run dist            # Windows: desktop/release/UniDrive Setup x.y.z.exe
+```
+
+Optional: put a Desktop-app `client_secret.json` in `desktop/resources/` (git-ignored) before
+building to ship a built-in Google client. Installers are unsigned; signing needs an Apple
+Developer account (macOS) or a code-signing certificate (Windows). Publish installers with
+`gh release create` rather than committing them (they are over GitHub's 100 MB file limit).
 
 ### Settings
 
@@ -265,6 +299,7 @@ uploads and downloads themselves are real.
 | Browser shows `access_denied` / "access blocked" | Add that Gmail address under **Test users** (Step 1.3) |
 | Account shows **Sign-in expired** | Click **Reconnect** in the Accounts tab |
 | `Google sign-in was cancelled, denied or timed out` | Click Connect again and finish within 5 minutes; check the account is a Test user |
+| Desktop app: "could not start the UniDrive engine" | The engine wasn't bundled: run `scripts/build_server.py` first, then rebuild the installer |
 | `No OS keychain is available` | Allow Keychain access when macOS asks; UniDrive won't store sign-ins unencrypted |
 | `Not enough space` | All accounts together are full (after the per-account reserve); connect another account |
 
@@ -276,16 +311,8 @@ uploads and downloads themselves are real.
   sign-in asks only for the email address.
 - **Encryption of stored data:** each piece is encrypted with AES-256-GCM in 1 MB segments,
   using a per-piece key derived (HKDF) from the master key; segment order and truncation are
-  authenticated. Recovery metadata (path, size, checksum) is encrypted too. A pool member
-  who opens their Google Drive sees only random bytes.
-- **Hosted sign-in:** Google OAuth with PKCE and a single-use `state` bound to the browser
-  that started it; the ID token is verified and must carry a verified email. Sessions are
-  random 256-bit ids in an `HttpOnly`, `Secure`, `SameSite=Lax`, `__Host-` cookie (only a
-  hash is stored), with 24 h idle and 7-day absolute expiry. Every API call also needs a
-  per-session CSRF token. Sign-in endpoints are rate limited, HSTS is on, and the Host
-  header is checked. Members can only change the accounts they added; only admins manage
-  members. Sign-ins, invitations, connects/disconnects and deletions are written to an
-  audit log (`unidrive.audit`).
+  authenticated. Recovery metadata (path, size, checksum) is encrypted too. Anyone who opens
+  one of your Google Drives sees only random bytes.
 - **Sign-in:** Google OAuth with PKCE via a local loopback redirect. Refresh tokens are
   **encrypted at rest** (Fernet) with the key kept in the **macOS Keychain**, never next to the
   data. Short-lived access tokens are never stored.
@@ -305,28 +332,30 @@ src/unidrive/
   accounts.py        connected accounts; builds a backend per account
   backends/gdrive.py Google Drive backend (OAuth, upload/download/delete)
   backends/local.py  simulated drive for demos and tests
-  secrets.py         master key (OS keychain locally, env var on a server)
+  secrets.py         master key (OS keychain, or the UNIDRIVE_MASTER_KEY env var)
   crypto.py          encryption of stored pieces and their metadata
-  users.py           members, sessions and Google sign-in state (hosted mode)
   paths.py           path/name validation
   categories.py      file-type buckets for the storage view
   jobs.py            background tasks (Google sign-in, moving files)
   cli.py             `unidrive` command
-  web/app.py         web server + API (local and hosted modes)
+  manifest.py, devicepair.py, keyslot.py, devices.py   multi-computer sync, pairing, passphrase
+  web/app.py         web server + API (local only)
   web/static/        web app (HTML/CSS/JS, logo)
 tests/               automated tests
 scripts/live_test.py live test against real Google accounts
+scripts/build_server.py  builds the bundled engine (dist-server/) for the desktop installer
+desktop/             Electron + React desktop app (src/main, src/renderer, electron-builder.yml)
 ```
 
 ## Limitations and next steps
 
-- **One server instance.** The catalog is a SQLite file, so hosted mode runs as a single
-  instance with a persistent disk. Larger deployments would move it to a managed database.
-- Everyone in a hosted pool has full access to all files (one shared drive); there are no
-  per-folder permissions yet.
+- **Lost key = lost files.** Without the key, passphrase or a computer that has it, files can't
+  be opened. Back up your pairing code (the app reminds you).
 - **Copies are opt-in.** Automatically placed files have a single copy; choose two or more
   accounts (Save to / Locations) for files you can't afford to lose.
 - Uploads stream through your computer (web uploads are buffered to a temp file first).
+- Moving a large file between drives downloads and re-uploads the whole file, so it is slow.
+- Desktop installers are unsigned, and the macOS build is Apple Silicon only.
 - Google Docs/Sheets/Slides created inside Google aren't pooled, only files uploaded via UniDrive.
 - Empty folders and zero-byte files aren't restored by `rebuild`.
 - If a file was split across accounts and one of them is disconnected, the pieces on the other

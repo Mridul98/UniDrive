@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import tempfile
+import time
 import webbrowser
 from pathlib import Path
 
@@ -19,8 +20,9 @@ account_app = typer.Typer(help="Connect and manage the drives in the pool.", no_
 app.add_typer(account_app, name="account")
 
 
-def _drive() -> UnifiedDrive:
-    return UnifiedDrive(load_settings())
+def _drive(pool_manifest: bool = True) -> UnifiedDrive:
+    # pool_manifest: share the account list between this person's own computers.
+    return UnifiedDrive(load_settings(), pool_manifest=pool_manifest)
 
 
 def _fmt(n: float | None) -> str:
@@ -60,6 +62,7 @@ def add_google():
     if r["restored"]:
         typer.secho(f"Restored {r['restored']} file(s) from when it was disconnected.",
                     fg=typer.colors.GREEN)
+    _report_sync(_run(lambda: d.sync(progress=typer.echo)))
 
 
 @account_app.command("set-client")
@@ -218,6 +221,56 @@ def usage():
         typer.echo(f"  {r['category']:<14} {_fmt(r['bytes']):>10}  ({r['files']} files)")
 
 
+# ---------------------------------------------------------------- sync
+def _report_sync(r: dict) -> None:
+    if r.get("skipped"):
+        typer.echo(r["skipped"])
+        return
+    typer.echo(f"Sync: {r['added']} new, {r['removed']} removed, {r['moved']} renamed/moved, "
+               f"{r['copies_added']} extra copies.")
+    if r["unreachable"]:
+        typer.secho("Couldn't read: " + ", ".join(r["unreachable"]) +
+                    " (their files were left as they were)", fg=typer.colors.YELLOW)
+    if r["suspicious"]:
+        typer.secho("Skipped removals for: " + ", ".join(r["suspicious"]) +
+                    " (it suddenly looked empty; check that account)", fg=typer.colors.YELLOW)
+    if r["unreadable"]:
+        typer.secho(f"{r['unreadable']} stored piece(s) can't be decrypted with this computer's "
+                    "key. If they were uploaded from another computer, run `unidrive key import`.",
+                    fg=typer.colors.RED)
+
+
+@app.command()
+def sync():
+    """Pick up changes made from other computers (new, renamed, moved and deleted files)."""
+    _report_sync(_run(lambda: _drive().sync(progress=typer.echo)))
+
+
+key_app = typer.Typer(help="Move the encryption key to another computer.", no_args_is_help=True)
+app.add_typer(key_app, name="key")
+
+
+@key_app.command("export")
+def key_export():
+    """Print this computer's key so you can import it on another computer."""
+    typer.echo(_run(lambda: _drive().pairing_code()))
+    typer.secho("Anyone with this code (and access to the drives) can read your files. Store it "
+                "in a password manager; never paste it into chats, tickets or email.",
+                fg=typer.colors.YELLOW, err=True)
+
+
+@key_app.command("import")
+def key_import(replace: bool = typer.Option(False, "--replace", help=(
+        "Replace a different key already stored on this computer."))):
+    """Store a key exported from another computer (typed hidden, never put in a command)."""
+    value = typer.prompt("Pairing code", hide_input=True)
+    d = _drive()
+    client = _run(lambda: d.apply_pairing(value, replace=replace))
+    typer.secho("Paired." + (" Google sign-in is set up too." if client else
+                             " Also run: unidrive account set-client FILE"), fg=typer.colors.GREEN)
+    typer.echo("Now run: unidrive account add-google (for each account), then: unidrive sync")
+
+
 # ---------------------------------------------------------------- maintenance
 @app.command()
 def rebuild():
@@ -261,7 +314,7 @@ def serve(port: int = typer.Option(8765, min=0, max=65535, help=(
     from .web.app import build_hosted, create_app
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
-    drive = _drive()
+    drive = _drive(pool_manifest=not hosted)  # a shared server never shares sign-ins
     if not hosted:
         import json
         import secrets as pysecrets
@@ -277,6 +330,7 @@ def serve(port: int = typer.Option(8765, min=0, max=65535, help=(
             if open_browser:
                 webbrowser.open(url)
         # Loopback only: local mode is a single-user tool.
+        _start_auto_sync(drive)
         server = uvicorn.Server(uvicorn.Config(application, host="127.0.0.1", port=port,
                                                log_level="warning", server_header=False))
         application.state.server = server  # lets POST /api/shutdown stop us cleanly
@@ -291,6 +345,7 @@ def serve(port: int = typer.Option(8765, min=0, max=65535, help=(
         raise typer.Exit(1)
     config = _run(lambda: load_hosted(drive.settings))
     application = create_app(drive, hosted=_run(lambda: build_hosted(drive, config)))
+    _start_auto_sync(drive)
     listen = int(os.environ.get("PORT", "8080"))
     typer.secho(f"UniDrive (hosted) for {config.public_url} listening on port {listen}",
                 fg=typer.colors.GREEN)
@@ -299,6 +354,30 @@ def serve(port: int = typer.Option(8765, min=0, max=65535, help=(
     uvicorn.run(application, host="0.0.0.0", port=listen, log_level="info",
                 server_header=False, proxy_headers=True,
                 forwarded_allow_ips=os.environ.get("FORWARDED_ALLOW_IPS", "127.0.0.1"))
+
+
+def _start_auto_sync(drive: UnifiedDrive) -> None:
+    """Pick up other computers' changes in the background (UNIDRIVE_SYNC_SECONDS, 0 = off)."""
+    import threading
+    try:
+        every = int(os.environ.get("UNIDRIVE_SYNC_SECONDS", "60"))
+    except ValueError:
+        every = 60
+    if every <= 0:
+        return
+    every = max(every, 15)
+
+    def loop() -> None:
+        delay = 2  # first sync shortly after start-up, then on the interval
+        while True:
+            time.sleep(delay)
+            delay = every
+            try:
+                drive.sync()
+            except Exception:
+                logging.getLogger("unidrive").warning("Background sync failed", exc_info=True)
+
+    threading.Thread(target=loop, daemon=True, name="unidrive-sync").start()
 
 
 @app.command("generate-key")

@@ -6,7 +6,9 @@ import {
   useMemo,
   useRef,
   useState,
-  type ReactNode
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction
 } from 'react'
 import { Api } from './api'
 import type { Usage } from './types'
@@ -25,6 +27,18 @@ export interface JobBanner {
   jobId: string | null
 }
 
+export interface UploadItem {
+  id: number
+  name: string
+  loaded: number
+  total: number
+  /** Bytes already stored on the drives; set once the file has reached the engine. */
+  stored?: number
+  storedTotal?: number
+  error?: string
+  done?: boolean
+}
+
 interface Store {
   api: Api | null
   backend: { state: BackendState; detail: string }
@@ -39,6 +53,9 @@ interface Store {
   dismissToast: (id: number) => void
   job: JobBanner | null
   setJob: (j: JobBanner | null) => void
+  /** Upload queue lives here so progress survives switching tabs. */
+  uploads: UploadItem[]
+  setUploads: Dispatch<SetStateAction<UploadItem[]>>
   usage: Usage | null
   refreshUsage: () => Promise<void>
   /** Views register handlers for native-menu actions (files:upload, …). */
@@ -59,6 +76,7 @@ export function StoreProvider({ children }: { children: ReactNode }): ReactNode 
   const [filesTarget, setFilesTarget] = useState<{ path: string; nonce: number } | null>(null)
   const [toasts, setToasts] = useState<Toast[]>([])
   const [job, setJob] = useState<JobBanner | null>(null)
+  const [uploads, setUploads] = useState<UploadItem[]>([])
   const [usage, setUsage] = useState<Usage | null>(null)
   const menuHandlers = useRef(new Map<string, () => void>())
 
@@ -147,6 +165,8 @@ export function StoreProvider({ children }: { children: ReactNode }): ReactNode 
       dismissToast,
       job,
       setJob,
+      uploads,
+      setUploads,
       usage,
       refreshUsage,
       bindMenuAction
@@ -162,6 +182,7 @@ export function StoreProvider({ children }: { children: ReactNode }): ReactNode 
       toast,
       dismissToast,
       job,
+      uploads,
       usage,
       refreshUsage,
       bindMenuAction

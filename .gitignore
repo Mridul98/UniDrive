@@ -9,3 +9,11 @@ credentials*.json
 token*.json
 *.db
 .unidrive/
+
+# Build output
+/build/
+/dist-server/
+/desktop/backend-dist/
+/desktop/.backend-build/
+/desktop/release/
+/desktop/resources/client_secret.json
