@@ -85,8 +85,9 @@ Download the installer from the [Releases page](../../releases): `UniDrive-x.y.z
 for Apple Silicon Macs, or the Windows `UniDrive Setup x.y.z.exe` when one is attached.
 The app is **unsigned**, so the first launch needs one extra step:
 
-- **macOS:** drag UniDrive to Applications, then right-click it and choose **Open** (or run
-  `xattr -cr /Applications/UniDrive.app`).
+- **macOS:** drag UniDrive to Applications, then right-click it and choose **Open**. If macOS
+  says the app is *damaged* or won't open, run `xattr -cr /Applications/UniDrive.app` in
+  Terminal and open it again (this removes the "downloaded from the internet" flag).
 - **Windows:** on the "Windows protected your PC" screen choose **More info → Run anyway**.
 
 Then connect your Google accounts (Step 2 below). If you're the one building the app for

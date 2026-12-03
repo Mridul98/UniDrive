@@ -28,7 +28,9 @@ mac:
       arch: [arm64]
   category: public.app-category.productivity
   icon: build/icon.png
-  identity: null
+  identity: "-"
+  hardenedRuntime: false
+  gatekeeperAssess: false
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
