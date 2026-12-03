@@ -89,7 +89,7 @@ The app is **unsigned**, so the first launch needs one extra step:
   Terminal and open it again (this removes the "downloaded from the internet" flag).
 - **Windows:** on the "Windows protected your PC" screen choose **More info → Run anyway**.
 
-The release build has the Google sign-in client built in, so you can go straight to connecting your Google accounts (Step 2 below), with no Google Cloud setup. If you're the one building the app for
+UniDrive is **bring your own client**: you create a Google sign-in client once (Step 1 below, about 10 minutes), and every other computer then gets it from your pairing code. If you're the one building the app for
 others, see *Build the desktop app*.
 
 ### Requirements (to run from source)
@@ -117,13 +117,12 @@ UNIDRIVE_HOME=~/.unidrive-demo uv run unidrive account add-local personal --capa
 UNIDRIVE_HOME=~/.unidrive-demo uv run unidrive serve     # opens http://127.0.0.1:8765
 ```
 
-### Step 1: Google Cloud setup (only if the app has no built-in client)
+### Step 1: Google Cloud setup (one time, on your first computer only)
 
-**Skip this step if you installed a release build:** it ships with a Google sign-in client, so
-you can go straight to Step 2. You only need this to run from source or to use your own client
-(for example to avoid sharing the built-in one, or to remove its limits).
-
-This registers UniDrive with Google so your accounts can grant it access (~10 minutes, one time).
+UniDrive is **bring your own client (BYOC)**: you register it with Google yourself, so your
+accounts, quota and sign-in screen belong to you and nobody else controls them. This takes
+about 10 minutes, once. **Other computers don't repeat it:** *Pair another computer → Show code*
+produces a `UD2-…` code that carries the client, so a new computer just pastes it.
 
 1. Open the [Google Cloud console](https://console.cloud.google.com/) and create a new
    project (e.g. `UniDrive`).
@@ -170,21 +169,16 @@ and by account.
 
 ---
 
-## Using the built-in Google client: what to know
-
-Release builds ship with the project's Google sign-in client so people don't need a Google
-Cloud account. That is the normal way desktop apps work, with some trade-offs:
+## Why bring your own Google client
 
 | | |
 |---|---|
-| **Pros** | No setup for users. A new computer signs in and pairs in minutes. One client means every computer sees the same files (UniDrive can only see files created through the same client). |
-| **Privacy** | The client only identifies the *app* to Google. It cannot read anyone's files: each person signs in to their own accounts, UniDrive keeps its sign-ins on their own computers, and files are encrypted before upload. The client's owner has no access to other people's data. |
-| **Testing mode** | While the Google app is in *Testing*, only email addresses added as **Test users** (max 100) can sign in, and sign-ins expire every 7 days. Others see "access blocked". |
-| **Publishing** | To let anyone sign in and remove the 7-day expiry, publish the app ("In production"). `drive.file` is a non-sensitive scope, so no security assessment is needed, but Google may review the app name, logo and a privacy policy page. |
-| **Shared quota** | Google applies API rate limits per client, so heavy use by many people shares one budget. If it runs low, request a quota increase or have heavy users bring their own client. |
-| **Not a secret** | The client secret of a desktop app is public by design: anyone can extract it. It cannot access accounts on its own, but someone could use it to impersonate the app's sign-in screen. If it is abused, revoke it in Google Cloud and release a new build; installed apps then need updating. |
-| **Ownership** | Whoever owns the Google Cloud project controls the client: they can see aggregate usage, can disable it (which stops sign-ins for everyone), and are responsible for the consent screen. Use a project owned by your organisation, not a personal account, for anything others rely on. |
-| **Bring your own** | Anyone can replace the built-in client by uploading their own in **Accounts → Upload client file**; a different client means a different set of files, so all of a person's computers must use the same one. |
+| **You own it** | Your Google Cloud project, your consent screen, your quota. Nobody can disable it for you, and no one else sees your usage. |
+| **Private** | The client only identifies the *app* to Google. Files are encrypted before upload and sign-ins stay on your computers. |
+| **One client for all your computers** | UniDrive only sees files created through the same client, so every computer must use yours. The pairing code carries it, so you set it up once. |
+| **Testing mode** | While your Google app is in *Testing*, only addresses added as **Test users** (max 100) can sign in, and sign-ins expire every 7 days. Publish the app ("In production") to remove both. `drive.file` is a non-sensitive scope, so no security assessment is needed. |
+| **Treat the code like a password** | A `UD2-…` code contains your key and your client secret. Share it only with your own computers. |
+| **Shipping an app with a client built in** | Organisations can still build their own installer with a client bundled in (`desktop/resources/client_secret.json` before `npm run dist`). Then anyone with that installer signs in through the organisation's client, which they own and are responsible for. |
 
 ## Command-line reference
 
