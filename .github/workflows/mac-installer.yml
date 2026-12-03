@@ -55,7 +55,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.release_tag }}
-        run: |
-          $files = Get-ChildItem desktop/release/*.dmg | ForEach-Object { $_.FullName }
-          gh release upload "$env:TAG" $files --clobber
-        shell: pwsh
+        run: gh release upload "$TAG" desktop/release/*.dmg --clobber
