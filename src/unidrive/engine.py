@@ -69,6 +69,7 @@ class FileSlice(io.RawIOBase):
 
     def __init__(self, f: BinaryIO, start: int, length: int):
         self._f, self._start, self._len, self._pos = f, start, length, 0
+        self.watch = None  # optional callback(position) after each read
 
     def readable(self) -> bool:
         return True
@@ -94,6 +95,8 @@ class FileSlice(io.RawIOBase):
         data = self._f.read(n)
         b[:len(data)] = data
         self._pos += len(data)
+        if self.watch is not None:
+            self.watch(self._pos)
         return len(data)
 
 
@@ -295,7 +298,8 @@ class UnifiedDrive:
                 self._inflight[aid] -= length
 
     def _upload_pieces(self, src: BinaryIO, plan, node_id: str, logical_path: str,
-                       size: int, copy: int = 0, pts: float = 0.0) -> tuple[list[Chunk], str]:
+                       size: int, copy: int = 0, pts: float = 0.0,
+                       progress=None) -> tuple[list[Chunk], str]:
         """Upload each planned slice of `src`. On failure, removes what was uploaded."""
         whole = hashlib.sha256()
         uploaded: list[Chunk] = []
@@ -308,6 +312,10 @@ class UnifiedDrive:
                     piece.update(buf)
                     whole.update(buf)
                 sha = piece.hexdigest()
+                if progress is not None:
+                    # Bytes handed to the drive so far (never goes backwards on a retry).
+                    base = copy * size + off
+                    sl.watch = lambda pos, base=base: progress(base + pos)
                 # Pieces and their recovery metadata are encrypted: the account holding
                 # them may belong to another member of the pool.
                 props = {"ud_node": node_id, "ud_copy": str(copy), "ud_off": str(off),
@@ -440,16 +448,17 @@ class UnifiedDrive:
             return self._entry(db, node, parts, {})
 
     def put(self, dest: str, src: BinaryIO, size: int, overwrite: bool = False,
-            targets: list[str] | None = None) -> Entry:
+            targets: list[str] | None = None, progress=None) -> Entry:
+        """`progress(done, total)` is called as bytes are uploaded to the drives."""
         node_id = uuid.uuid4().hex
         self._begin_node(node_id)
         try:
-            return self._put(node_id, dest, src, size, overwrite, targets)
+            return self._put(node_id, dest, src, size, overwrite, targets, progress)
         finally:
             self._end_node(node_id)
 
     def _put(self, node_id: str, dest: str, src: BinaryIO, size: int, overwrite: bool,
-             targets: list[str] | None) -> Entry:
+             targets: list[str] | None, progress=None) -> Entry:
         """Store `size` bytes from seekable `src` at logical path `dest`.
 
         `targets=None` places the file automatically. Otherwise it is a list of account
@@ -483,10 +492,12 @@ class UnifiedDrive:
             plans = [self._plan(size)]
         chunks: list[Chunk] = []
         sha = hashlib.sha256(b"").hexdigest()
+        total = size * len(plans)
+        report = None if progress is None else (lambda done: progress(min(done, total), total))
         try:
             for copy_no, plan in enumerate(plans):
                 pieces, sha = self._upload_pieces(src, plan, node_id, logical, size, copy_no,
-                                                  pts)
+                                                  pts, report)
                 chunks += pieces
         except BaseException:
             self._delete_remote(chunks)

@@ -200,22 +200,50 @@ export class Api {
     targets: string[],
     overwrite: boolean,
     onProgress?: (loaded: number, total: number) => void,
-    register?: (xhr: XMLHttpRequest) => void
+    register?: (xhr: XMLHttpRequest) => void,
+    onStored?: (stored: number, total: number) => void
   ): Promise<Entry> {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest()
+      const uploadId = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) =>
+        b.toString(16).padStart(2, '0')
+      ).join('')
+      let timer: ReturnType<typeof setInterval> | null = null
+      const stopPolling = (): void => {
+        if (timer) clearInterval(timer)
+        timer = null
+      }
       register?.(xhr)
       const fd = new FormData()
       fd.append('file', file, file.name)
       fd.append('dir', dir)
       fd.append('overwrite', overwrite ? 'true' : 'false')
       fd.append('targets', targets.join(','))
+      fd.append('upload_id', uploadId)
       xhr.open('POST', this.url('/api/upload'))
       xhr.setRequestHeader('X-UniDrive-Token', this.token)
       xhr.upload.onprogress = (e) => {
         if (e.lengthComputable) onProgress?.(e.loaded, e.total)
       }
+      // The bar above only covers the copy to the engine on this computer. Once that is done,
+      // ask the engine how much it has actually stored on the drives.
+      xhr.upload.onload = () => {
+        if (!onStored || timer) return
+        timer = setInterval(() => {
+          fetch(this.url('/api/upload/progress?id=' + uploadId), {
+            headers: { 'X-UniDrive-Token': this.token }
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((p: { sent: number; total: number } | null) => {
+              if (p && p.total > 0 && timer) onStored(p.sent, p.total)
+            })
+            .catch(() => {
+              /* the next tick tries again */
+            })
+        }, 700)
+      }
       xhr.onload = () => {
+        stopPolling()
         if (xhr.status >= 200 && xhr.status < 300) {
           try {
             resolve(JSON.parse(xhr.responseText) as Entry)
@@ -228,8 +256,14 @@ export class Api {
           )
         }
       }
-      xhr.onerror = () => reject(new ApiError('Upload failed (network error).'))
-      xhr.onabort = () => reject(new ApiError('Upload cancelled.'))
+      xhr.onerror = () => {
+        stopPolling()
+        reject(new ApiError('Upload failed (network error).'))
+      }
+      xhr.onabort = () => {
+        stopPolling()
+        reject(new ApiError('Upload cancelled.'))
+      }
       xhr.send(fd)
     })
   }

@@ -193,3 +193,19 @@ def test_passphrase_endpoints(client):
     assert bad.status_code == 400 and "didn't work" in bad.json()["error"]
     assert client.get("/api/pairing/backup", headers=H).json()["confirmed"] is True
     assert client.post("/api/passphrase/remove", headers=H).json()["removed"] == 2
+
+
+def test_upload_progress_reaches_total(client):
+    body = b"x" * 700_000  # bigger than one drive, so it is split across both
+    uid = "ab" * 8
+    r = client.post("/api/upload", headers=H, data={"dir": "/", "upload_id": uid},
+                    files={"file": ("big.bin", body, "application/octet-stream")})
+    assert r.status_code == 200, r.text
+    p = client.get(f"/api/upload/progress?id={uid}", headers=H).json()
+    assert p == {"sent": len(body), "total": len(body)}
+    # Unknown ids report nothing; malformed ids are rejected.
+    assert client.get("/api/upload/progress?id=" + "cd" * 8, headers=H).json()["total"] == 0
+    assert client.get("/api/upload/progress?id=../x", headers=H).status_code == 422
+    r = client.post("/api/upload", headers=H, data={"dir": "/", "upload_id": "bad id"},
+                    files={"file": ("a.bin", b"1", "application/octet-stream")})
+    assert r.status_code == 400

@@ -32,6 +32,9 @@ export interface UploadItem {
   name: string
   loaded: number
   total: number
+  /** Bytes already stored on the drives; set once the file has reached the engine. */
+  stored?: number
+  storedTotal?: number
   error?: string
   done?: boolean
 }

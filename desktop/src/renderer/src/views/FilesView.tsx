@@ -103,15 +103,16 @@ export function FilesView(): ReactNode {
         setUploads((u) => [...u, { id, name: f.name, loaded: 0, total: f.size }])
         const patch = (p: Partial<UploadItem>): void =>
           setUploads((u) => u.map((x) => (x.id === id ? { ...x, ...p } : x)))
+        const onStored = (stored: number, storedTotal: number): void => patch({ stored, storedTotal })
         try {
-          await api.upload(f, cwd, targets, false, (loaded, total) => patch({ loaded, total }))
+          await api.upload(f, cwd, targets, false, (loaded, total) => patch({ loaded, total }), undefined, onStored)
           patch({ done: true })
         } catch (e) {
           const msg = e instanceof Error ? e.message : String(e)
           if (e instanceof ApiError && /already exists/i.test(msg)) {
             if (window.confirm(`"${f.name}" already exists here. Replace it?`)) {
               try {
-                await api.upload(f, cwd, targets, true, (loaded, total) => patch({ loaded, total }))
+                await api.upload(f, cwd, targets, true, (loaded, total) => patch({ loaded, total }), undefined, onStored)
                 patch({ done: true })
               } catch (e2) {
                 patch({ error: e2 instanceof Error ? e2.message : String(e2), done: true })

@@ -104,11 +104,27 @@ function UploadQueue(): ReactNode {
           <div className="uq-bar">
             <div
               className="uq-fill"
-              style={{ width: `${u.total ? Math.min(100, (u.loaded / u.total) * 100) : 0}%` }}
+              style={{
+                width: `${
+                  u.stored !== undefined && u.storedTotal
+                    ? Math.min(100, (u.stored / u.storedTotal) * 100)
+                    : u.total
+                      ? Math.min(100, (u.loaded / u.total) * 100)
+                      : 0
+                }%`
+              }}
             />
           </div>
           <span className="uq-status">
-            {u.error ? u.error : u.done ? 'Done' : `${fmtBytes(u.loaded)} / ${fmtBytes(u.total)}`}
+            {u.error
+              ? u.error
+              : u.done
+                ? 'Done'
+                : u.stored !== undefined && u.storedTotal
+                  ? `Uploading to your drives · ${fmtBytes(u.stored)} / ${fmtBytes(u.storedTotal)}`
+                  : u.loaded >= u.total && u.total > 0
+                    ? 'Preparing upload…'
+                    : `Reading · ${fmtBytes(u.loaded)} / ${fmtBytes(u.total)}`}
           </span>
         </div>
       ))}
