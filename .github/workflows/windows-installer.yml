@@ -1,0 +1,64 @@
+name: Windows installer
+
+# Builds the bundled engine and the desktop installer on Windows.
+# Run it from the Actions tab (or `gh workflow run windows-installer.yml`), optionally
+# giving the name of a release to attach the installer to.
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Existing release to attach the installer to (blank = just keep it as a build artifact)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.13"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Build the engine (unidrive-server.exe)
+        run: |
+          uv sync
+          uv run --with pyinstaller python scripts/build_server.py
+        shell: pwsh
+
+      - name: Check the engine was built
+        run: if (-not (Test-Path dist-server/unidrive-server.exe)) { throw "unidrive-server.exe is missing" }
+        shell: pwsh
+
+      - name: Build the installer
+        working-directory: desktop
+        run: |
+          npm ci
+          npm run dist
+        shell: pwsh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: UniDrive-Windows-installer
+          path: desktop/release/*.exe
+          if-no-files-found: error
+
+      - name: Attach to the release
+        if: ${{ inputs.release_tag != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          $files = Get-ChildItem desktop/release/*.exe | ForEach-Object { $_.FullName }
+          gh release upload "$env:TAG" $files --clobber
+        shell: pwsh
