@@ -197,6 +197,21 @@ No server is involved: the Google Drives themselves are the shared state. Syncin
 deletes anything from a drive, and a computer that can't reach a drive keeps what it knows
 about that drive's files.
 
+#### Why pairing is needed
+
+Signing in to Google gives a computer access to your **encrypted** pieces, but not the **key**
+that opens them. The key is never stored on the drives in plain form (otherwise anyone with
+access to a Google account could read your files). *Pairing* is simply the safe way to hand
+that key to a new computer. Some examples:
+
+| Scenario | What happens |
+|---|---|
+| **You get a new laptop.** You sign in to Google there. | It sees the pool's encrypted pieces but can't open them, so you see no files yet. Pair it (approve from your old computer, enter your passphrase, or paste your code) and every file appears. |
+| **Someone gets into one of your Google accounts** (stolen password, or you shared the account). | They see only random-looking pieces with unreadable names. Without the key they can't read or even list your files. This is the protection pairing gives you. |
+| **Your only computer is stolen or broken.** | Install UniDrive on a new computer, sign in, and unlock with your passphrase or your saved pairing code. Nothing was stored only on the old computer, so no file is lost. |
+| **You never set a passphrase or saved a code, and every computer is lost.** | The files can't be opened by anyone, including us. That's why the app reminds you to back up your code until you confirm. |
+| **A new computer has no Google client file.** | A `UD2-…` pairing code carries the Google client too, so the new computer needs no setup. |
+
 - **Sync.** Every computer reads the drives (every 60 s, or Refresh/F5) so new, renamed, moved
   and deleted files appear everywhere. `unidrive sync` does it by hand.
 - **Passphrase (easiest on a new computer).** *Settings → Set passphrase* locks a copy of your key
