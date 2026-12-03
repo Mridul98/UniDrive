@@ -3,8 +3,7 @@
 </p>
 
 <h1 align="center">UniDrive</h1>
-<p align="center"><b>Many Google Drive accounts. One drive.</b><br>
-Proof of concept</p>
+<p align="center"><b>Many Google Drive accounts. One private drive. No server.</b></p>
 
 ---
 
@@ -90,7 +89,7 @@ The app is **unsigned**, so the first launch needs one extra step:
   Terminal and open it again (this removes the "downloaded from the internet" flag).
 - **Windows:** on the "Windows protected your PC" screen choose **More info → Run anyway**.
 
-The release build has the Google sign-in client built in, so you can go straight to connecting your Google accounts (Step 2 below), with no Google Cloud setup. If you're the one building the app for
+UniDrive is **bring your own client**: you create a Google sign-in client once (Step 1 below, about 10 minutes), and every other computer then gets it from your pairing code. If you're the one building the app for
 others, see *Build the desktop app*.
 
 ### Requirements (to run from source)
@@ -118,16 +117,24 @@ UNIDRIVE_HOME=~/.unidrive-demo uv run unidrive account add-local personal --capa
 UNIDRIVE_HOME=~/.unidrive-demo uv run unidrive serve     # opens http://127.0.0.1:8765
 ```
 
-### Step 1: Google Cloud setup (one time, ~10 minutes)
+### Step 1: Google Cloud setup (one time, on your first computer only)
 
-This registers UniDrive with Google so your accounts can grant it access.
+**In the desktop app, open the Accounts tab and click *Start guided setup*.** It walks you through
+five steps, opening the right Google page each time and giving you the exact values to copy.
+At the end you drop the downloaded file into the app. The manual steps below are the same
+thing in text, for running from source or for reference.
+
+UniDrive is **bring your own client (BYOC)**: you register it with Google yourself, so your
+accounts, quota and sign-in screen belong to you and nobody else controls them. This takes
+about 10 minutes, once. **Other computers don't repeat it:** *Pair another computer → Show code*
+produces a `UD2-…` code that carries the client, so a new computer just pastes it.
 
 1. Open the [Google Cloud console](https://console.cloud.google.com/) and create a new
-   project (e.g. `UniDrive POC`).
+   project (e.g. `UniDrive`).
 2. **Enable the Google Drive API:** *APIs & Services → Library →* search **Google Drive API**
    *→ Enable*. Wait 2–3 minutes for it to take effect.
 3. **OAuth consent screen** (also called *Google Auth Platform*):
-   - App name `UniDrive POC`, your email as support/contact, audience **External**.
+   - App name `UniDrive`, your email as support/contact, audience **External**.
    - *Data access / Scopes:* add `https://www.googleapis.com/auth/drive.file`.
    - *Audience → Test users:* add **every** Gmail address you'll connect.
 4. **Create credentials:** *APIs & Services → Credentials → Create credentials → OAuth client ID*,
@@ -166,6 +173,17 @@ and by account.
 > To avoid this, click **Publish app** on the consent screen.
 
 ---
+
+## Why bring your own Google client
+
+| | |
+|---|---|
+| **You own it** | Your Google Cloud project, your consent screen, your quota. Nobody can disable it for you, and no one else sees your usage. |
+| **Private** | The client only identifies the *app* to Google. Files are encrypted before upload and sign-ins stay on your computers. |
+| **One client for all your computers** | UniDrive only sees files created through the same client, so every computer must use yours. The pairing code carries it, so you set it up once. |
+| **Testing mode** | While your Google app is in *Testing*, only addresses added as **Test users** (max 100) can sign in, and sign-ins expire every 7 days. Publish the app ("In production") to remove both. `drive.file` is a non-sensitive scope, so no security assessment is needed. |
+| **Treat the code like a password** | A `UD2-…` code contains your key and your client secret. Share it only with your own computers. |
+| **Shipping an app with a client built in** | Organisations can still build their own installer with a client bundled in (`desktop/resources/client_secret.json` before `npm run dist`). Then anyone with that installer signs in through the organisation's client, which they own and are responsible for. |
 
 ## Command-line reference
 

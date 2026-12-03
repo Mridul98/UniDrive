@@ -406,3 +406,19 @@ p { margin: 6px 0; }
 .computer-row { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
 .computer-main { flex: 1; min-width: 0; }
 .badge { font-size: 11px; padding: 1px 7px; border-radius: 99px; background: var(--track); color: var(--ink-2); margin-left: 6px; }
+
+/* guided Google setup */
+.gs-dots { display: flex; gap: 6px; margin-bottom: 10px; }
+.gs-dots span { height: 4px; flex: 1; background: var(--track); border-radius: 99px; }
+.gs-dots span.on { background: var(--accent); }
+.gs-dots span.done { background: var(--accent); opacity: 0.45; }
+.gs-title { margin: 0 0 6px; font-size: 14px; }
+.gs-hint { color: var(--ink-2); font-size: 12.5px; margin: 8px 0; }
+.gs-open { display: inline-flex; text-decoration: none; margin: 4px 0 8px; }
+.gs-copy { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+.gs-copy-label { color: var(--ink-2); font-size: 12px; min-width: 78px; }
+.gs-copy code { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--track); padding: 4px 7px; border-radius: 6px; font-size: 12px; }
+.gs-check { display: flex; align-items: center; gap: 7px; margin: 6px 0 10px; font-size: 13px; }
+.gs-drop { border: 1.5px dashed var(--line, #c8ccd4); border-radius: 10px; padding: 26px 12px; text-align: center; color: var(--ink-2); cursor: pointer; margin: 8px 0; }
+.gs-drop.over { border-color: var(--accent); background: var(--track); }
+.gs-error { color: var(--danger); font-size: 12.5px; margin: 6px 0; }

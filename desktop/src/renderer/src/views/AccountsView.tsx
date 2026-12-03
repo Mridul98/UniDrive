@@ -4,6 +4,7 @@ import { useStore } from '../store'
 import type { AccountsResult, ConnectResult, DisconnectResult, DriveInfo } from '../types'
 import { fmtBytes } from '../util'
 import { EmptyState, Icon, Meter, Modal, Spinner, StatusChip } from '../ui'
+import { GoogleSetup } from './GoogleSetup'
 
 export function AccountsView(): ReactNode {
   const { api, toast, setJob, refreshUsage } = useStore()
@@ -13,6 +14,7 @@ export function AccountsView(): ReactNode {
   const [connecting, setConnecting] = useState(false)
   const [disconnecting, setDisconnecting] = useState<DriveInfo | null>(null)
   const clientInput = useRef<HTMLInputElement>(null)
+  const [guide, setGuide] = useState(false)
 
   const reload = useCallback(async () => {
     if (!api) return
@@ -112,17 +114,15 @@ export function AccountsView(): ReactNode {
             <Icon name="warning" size={15} /> Google sign-in isn't set up yet
           </h3>
           <p>
-            UniDrive needs an OAuth client from your own Google Cloud project (type{' '}
-            <b>Desktop app</b>, Drive API enabled). This is a one-time step.
+            UniDrive signs in to Google through a client that you own, so your accounts and
+            sign-in screen belong to you. It takes about 5 minutes and you do it once. Already
+            paired another computer? Paste its code in <b>Settings → Pair this computer</b>{' '}
+            instead: the code carries the client.
           </p>
-          <ol className="setup-steps">
-            <li>
-              In the Google Cloud console, create an <b>OAuth client ID</b> of type{' '}
-              <b>Desktop app</b> and download the JSON.
-            </li>
-            <li>Add every Gmail you'll connect under <b>Audience → Test users</b>.</li>
-            <li>Choose the downloaded file below.</li>
-          </ol>
+          <button className="btn primary" onClick={() => setGuide(true)}>
+            Start guided setup
+          </button>
+          <p className="gs-hint">Already have a client file?</p>
           <input
             ref={clientInput}
             type="file"
@@ -141,10 +141,20 @@ export function AccountsView(): ReactNode {
               }
             }}
           />
-          <button className="btn primary" onClick={() => clientInput.current?.click()}>
+          <button className="btn" onClick={() => clientInput.current?.click()}>
             Upload client file…
           </button>
         </section>
+      )}
+
+      {guide && (
+        <GoogleSetup
+          onClose={() => setGuide(false)}
+          onDone={() => {
+            setGuide(false)
+            void reload()
+          }}
+        />
       )}
 
       {data && data.accounts.length === 0 && data.client_configured && (
