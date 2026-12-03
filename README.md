@@ -119,6 +119,11 @@ UNIDRIVE_HOME=~/.unidrive-demo uv run unidrive serve     # opens http://127.0.0.
 
 ### Step 1: Google Cloud setup (one time, on your first computer only)
 
+**In the desktop app, open the Accounts tab and click *Start guided setup*.** It walks you through
+five steps, opening the right Google page each time and giving you the exact values to copy.
+At the end you drop the downloaded file into the app. The manual steps below are the same
+thing in text, for running from source or for reference.
+
 UniDrive is **bring your own client (BYOC)**: you register it with Google yourself, so your
 accounts, quota and sign-in screen belong to you and nobody else controls them. This takes
 about 10 minutes, once. **Other computers don't repeat it:** *Pair another computer → Show code*
