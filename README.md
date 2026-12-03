@@ -90,7 +90,7 @@ The app is **unsigned**, so the first launch needs one extra step:
   Terminal and open it again (this removes the "downloaded from the internet" flag).
 - **Windows:** on the "Windows protected your PC" screen choose **More info → Run anyway**.
 
-Then connect your Google accounts (Step 2 below). If you're the one building the app for
+The release build has the Google sign-in client built in, so you can go straight to connecting your Google accounts (Step 2 below), with no Google Cloud setup. If you're the one building the app for
 others, see *Build the desktop app*.
 
 ### Requirements (to run from source)
