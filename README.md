@@ -13,6 +13,10 @@ Windows) or in your browser.
 Upload, download, rename, move and delete files as if everything lived in one place, with
 no logging into each account and no manual bookkeeping of which drive still has space.
 
+**There is no server.** Your Google Drives are the only shared state. Install UniDrive on any
+computer, unlock it with your key (or passphrase), and every file is there. Nothing runs in
+the cloud and nothing is hosted for you.
+
 ![Files view](docs/screenshots/files.png)
 
 ![Storage view](docs/screenshots/storage.png)
@@ -29,9 +33,10 @@ no logging into each account and no manual bookkeeping of which drive still has 
 - **Storage insights.** Combined capacity, space used **by file type** (images, videos,
   documents, …), how full each account is, and your largest files.
 - **Integrity checks.** Every stored piece is SHA-256 verified when downloaded.
-- **Recoverable.** If the local file list is lost, `unidrive rebuild` restores it from the drives.
-- **Share it with others (hosted mode).** Run UniDrive on a server and invite people by email.
-  They sign in with Google, share one folder tree, and add their own Google storage to the pool.
+- **Nothing is stuck on one computer.** The file list on each computer is only a cache: it is
+  rebuilt from the drives (`unidrive sync`, or `rebuild`), so losing a computer loses no files.
+- **Optional: share it with others (hosted mode).** If you do want a server, run UniDrive on one
+  and invite people by email. This is the only mode that needs hosting; everything else is serverless.
 - **Live upload progress.** The bar first shows the file being read, then the real upload to
   your drives, so it only says *Done* when your file is safely stored.
 - **Use it on several computers, no server.** The drives are the shared state: every computer
@@ -48,17 +53,25 @@ no logging into each account and no manual bookkeeping of which drive still has 
 ## How it works
 
 ```
-   Web app  /  CLI
+   Desktop app / Web app / CLI          (on each of your computers)
           │
           ▼
-   UniDrive engine ───► catalog.db   (folder tree + where each file's pieces live)
+   UniDrive engine ───► local cache      (folder tree; rebuilt from the drives at any time)
           │
    ┌──────┼──────────────┐
    ▼      ▼              ▼
- Google  Google   …   Google          each holds a "UniDrive storage (managed - do not edit)"
- acct 1  acct 2       acct N          folder of randomly named pieces
+ Google  Google   …   Google          the source of truth: each holds a "UniDrive storage
+ acct 1  acct 2       acct N          (managed - do not edit)" folder of encrypted pieces,
+                                      plus an encrypted account list
 ```
 
+- **The drives are the source of truth.** Each stored piece carries its own encrypted
+  description (path, size, checksum), so any computer with the key can read the drives and
+  rebuild the whole folder tree. Computers sync with each other through the drives, never
+  through a server.
+- **Same Google client everywhere.** UniDrive only sees files it created, so every computer
+  must sign in through the same Google OAuth client. The pairing code carries it, or ship it
+  built into the app.
 - Folders exist only in UniDrive's catalog. In Google Drive you'll just see one folder of
   randomly named pieces. **Manage files through UniDrive, not the Drive website.**
 - UniDrive uses Google's narrowest Drive permission (`drive.file`): it can only see files it
@@ -155,9 +168,11 @@ and by account.
 
 ---
 
-## Run it as a shared server (hosted mode)
+## Optional: run it as a shared server (hosted mode)
 
-In hosted mode UniDrive runs on a server and several people use it from their browsers:
+Most people don't need this: the desktop app already works across all your computers without
+a server. Hosted mode is for a team that wants one web address, with sign-in by invitation.
+In it UniDrive runs on a server and several people use it from their browsers:
 
 - **Members sign in with Google.** Only invited email addresses get in. Admins (set in the
   server configuration) invite and remove people in the **Members** tab.
@@ -222,7 +237,8 @@ do not.
 | Command | What it does |
 |---|---|
 | `unidrive serve` | Start the web app (this computer only) |
-| `unidrive serve --hosted` | Start as a shared server (see *hosted mode*) |
+| `unidrive sync` | Read the drives now and update this computer's file list |
+| `unidrive serve --hosted` | Start as a shared server (optional, see *hosted mode*) |
 | `unidrive generate-key` | Create a master key for a hosted server |
 | `unidrive ls [/path]` | List a folder |
 | `unidrive put FILE [/dest]` | Upload (`--overwrite` to replace; `--to ACCOUNT` one or more times to choose accounts) |
@@ -245,7 +261,9 @@ Prefix any command with `uv run` (or activate `.venv`).
 
 ### Using more than one computer
 
-No server is involved: the Google Drives themselves are the shared state.
+No server is involved: the Google Drives themselves are the shared state. Syncing never
+deletes anything from a drive, and a computer that can't reach a drive keeps what it knows
+about that drive's files.
 
 - **Sync.** Every computer reads the drives (every 60 s, or Refresh/F5) so new, renamed, moved
   and deleted files appear everywhere. `unidrive sync` does it by hand.
@@ -392,8 +410,10 @@ desktop/             Electron + React desktop app (src/main, src/renderer, elect
 
 ## Limitations and next steps
 
-- **One server instance.** The catalog is a SQLite file, so hosted mode runs as a single
-  instance with a persistent disk. Larger deployments would move it to a managed database.
+- **One server instance (hosted mode only).** The catalog is a SQLite file, so hosted mode runs
+  as a single instance with a persistent disk. The serverless desktop mode has no such limit.
+- **Lost key = lost files.** Without the key, passphrase or a computer that has it, files can't
+  be opened. Back up your pairing code (the app reminds you).
 - Everyone in a hosted pool has full access to all files (one shared drive); there are no
   per-folder permissions yet.
 - **Copies are opt-in.** Automatically placed files have a single copy; choose two or more
