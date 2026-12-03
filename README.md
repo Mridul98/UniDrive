@@ -8,7 +8,8 @@ Proof of concept</p>
 
 ---
 
-UniDrive pools several Google Drive accounts into **one drive** with a simple web app.
+UniDrive pools several Google Drive accounts into **one drive**, as a desktop app (macOS and
+Windows) or in your browser.
 Upload, download, rename, move and delete files as if everything lived in one place, with
 no logging into each account and no manual bookkeeping of which drive still has space.
 
@@ -31,6 +32,12 @@ no logging into each account and no manual bookkeeping of which drive still has 
 - **Recoverable.** If the local file list is lost, `unidrive rebuild` restores it from the drives.
 - **Share it with others (hosted mode).** Run UniDrive on a server and invite people by email.
   They sign in with Google, share one folder tree, and add their own Google storage to the pool.
+- **Live upload progress.** The bar first shows the file being read, then the real upload to
+  your drives, so it only says *Done* when your file is safely stored.
+- **Use it on several computers, no server.** The drives are the shared state: every computer
+  sees every file. Add a computer with a passphrase, a pairing code, or by approving it from
+  another computer (see *Using more than one computer*).
+- **Desktop app.** Installable on macOS and Windows with its own built-in engine (no Python needed).
 - **Encrypted pieces.** Every stored piece and its metadata is encrypted (AES-256-GCM), so
   whoever owns a Google account in the pool sees only unreadable pieces, never your files or
   file names.
@@ -61,9 +68,22 @@ no logging into each account and no manual bookkeeping of which drive still has 
 
 ## Getting started
 
-### Requirements
+### Install the desktop app
 
-- macOS (uses the Keychain to protect sign-ins), Python 3.11+, and [uv](https://docs.astral.sh/uv/)
+Download the installer from the [Releases page](../../releases): `UniDrive-x.y.z-arm64.dmg`
+for Apple Silicon Macs, or the Windows `UniDrive Setup x.y.z.exe` when one is attached.
+The app is **unsigned**, so the first launch needs one extra step:
+
+- **macOS:** drag UniDrive to Applications, then right-click it and choose **Open** (or run
+  `xattr -cr /Applications/UniDrive.app`).
+- **Windows:** on the "Windows protected your PC" screen choose **More info → Run anyway**.
+
+Then connect your Google accounts (Step 2 below). If you're the one building the app for
+others, see *Build the desktop app*.
+
+### Requirements (to run from source)
+
+- macOS or Windows (the OS keychain protects sign-ins), Python 3.11+, and [uv](https://docs.astral.sh/uv/)
 - Google Chrome or another browser
 - One or more Google accounts. Personal Gmail accounts work best: company Google Workspace
   accounts may block apps that haven't been approved by an admin.
@@ -73,6 +93,8 @@ git clone <this repo>
 cd unified_storage_system
 uv sync
 ```
+
+To run the desktop app from source: `cd desktop && npm install && npm run dev`.
 
 ### Try it first with simulated drives (no Google setup)
 
@@ -250,6 +272,23 @@ No server is involved: the Google Drives themselves are the shared state.
   to ship it with the app, or set `UNIDRIVE_DEFAULT_CLIENT_FILE`; people then never create
   their own. Publish the OAuth consent screen ("In production") so sign-ins don't expire.
 
+### Build the desktop app
+
+The installer bundles the Python engine, so build the engine first, **on the OS you are
+building for** (a Windows `.exe` must be built on Windows), and rebuild it after any Python change:
+
+```bash
+uv run --with pyinstaller python scripts/build_server.py     # creates dist-server/
+cd desktop && npm install
+npm run dist:mac        # macOS (Apple Silicon): desktop/release/UniDrive-x.y.z-arm64.dmg
+npm run dist            # Windows: desktop/release/UniDrive Setup x.y.z.exe
+```
+
+Optional: put a Desktop-app `client_secret.json` in `desktop/resources/` (git-ignored) before
+building to ship a built-in Google client. Installers are unsigned; signing needs an Apple
+Developer account (macOS) or a code-signing certificate (Windows). Publish installers with
+`gh release create` rather than committing them (they are over GitHub's 100 MB file limit).
+
 ### Settings
 
 | Variable | Default | Meaning |
@@ -294,6 +333,7 @@ uploads and downloads themselves are real.
 | Browser shows `access_denied` / "access blocked" | Add that Gmail address under **Test users** (Step 1.3) |
 | Account shows **Sign-in expired** | Click **Reconnect** in the Accounts tab |
 | `Google sign-in was cancelled, denied or timed out` | Click Connect again and finish within 5 minutes; check the account is a Test user |
+| Desktop app: "could not start the UniDrive engine" | The engine wasn't bundled: run `scripts/build_server.py` first, then rebuild the installer |
 | `No OS keychain is available` | Allow Keychain access when macOS asks; UniDrive won't store sign-ins unencrypted |
 | `Not enough space` | All accounts together are full (after the per-account reserve); connect another account |
 
@@ -341,10 +381,13 @@ src/unidrive/
   categories.py      file-type buckets for the storage view
   jobs.py            background tasks (Google sign-in, moving files)
   cli.py             `unidrive` command
+  manifest.py, devicepair.py, keyslot.py, devices.py   multi-computer sync, pairing, passphrase
   web/app.py         web server + API (local and hosted modes)
   web/static/        web app (HTML/CSS/JS, logo)
 tests/               automated tests
 scripts/live_test.py live test against real Google accounts
+scripts/build_server.py  builds the bundled engine (dist-server/) for the desktop installer
+desktop/             Electron + React desktop app (src/main, src/renderer, electron-builder.yml)
 ```
 
 ## Limitations and next steps
@@ -356,6 +399,8 @@ scripts/live_test.py live test against real Google accounts
 - **Copies are opt-in.** Automatically placed files have a single copy; choose two or more
   accounts (Save to / Locations) for files you can't afford to lose.
 - Uploads stream through your computer (web uploads are buffered to a temp file first).
+- Moving a large file between drives downloads and re-uploads the whole file, so it is slow.
+- Desktop installers are unsigned, and the macOS build is Apple Silicon only.
 - Google Docs/Sheets/Slides created inside Google aren't pooled, only files uploaded via UniDrive.
 - Empty folders and zero-byte files aren't restored by `rebuild`.
 - If a file was split across accounts and one of them is disconnected, the pieces on the other
