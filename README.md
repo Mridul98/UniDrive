@@ -35,8 +35,6 @@ the cloud and nothing is hosted for you.
 - **Integrity checks.** Every stored piece is SHA-256 verified when downloaded.
 - **Nothing is stuck on one computer.** The file list on each computer is only a cache: it is
   rebuilt from the drives (`unidrive sync`, or `rebuild`), so losing a computer loses no files.
-- **Optional: share it with others (hosted mode).** If you do want a server, run UniDrive on one
-  and invite people by email. This is the only mode that needs hosting; everything else is serverless.
 - **Live upload progress.** The bar first shows the file being read, then the real upload to
   your drives, so it only says *Done* when your file is safely stored.
 - **Use it on several computers, no server.** The drives are the shared state: every computer
@@ -168,78 +166,12 @@ and by account.
 
 ---
 
-## Optional: run it as a shared server (hosted mode)
-
-Most people don't need this: the desktop app already works across all your computers without
-a server. Hosted mode is for a team that wants one web address, with sign-in by invitation.
-In it UniDrive runs on a server and several people use it from their browsers:
-
-- **Members sign in with Google.** Only invited email addresses get in. Admins (set in the
-  server configuration) invite and remove people in the **Members** tab.
-- **One shared drive.** Every member sees and edits the same folder tree.
-- **Everyone can add storage.** In **Accounts**, each member connects their own Google
-  account(s). Members can pause or disconnect only the accounts *they* added; admins can
-  manage all of them. Removing a member disconnects their accounts (files stay in them).
-
-### 1. Google Cloud: a "Web application" client
-
-Use the same Google Cloud project as before (Drive API enabled):
-
-1. *Credentials → Create credentials → OAuth client ID*, type **Web application**.
-   Under **Authorized redirect URIs** add `https://YOUR-DOMAIN/auth/callback`. Download the JSON.
-2. *OAuth consent screen → Data access:* make sure these scopes are listed: `openid`,
-   `…/auth/userinfo.email` and `…/auth/drive.file`.
-3. *Audience:* while the app is in **Testing**, add **every member's Gmail and every Gmail
-   they'll connect** as a Test user (Google allows up to 100), and sign-ins expire after 7 days.
-   To let anyone you invite join without that step, **publish** the app. `drive.file` is
-   one of Google's non-sensitive scopes, so publishing doesn't need a security assessment;
-   Google may still review the app's name and logo.
-
-### 2. Configuration
-
-| Variable | Example | Meaning |
-|---|---|---|
-| `UNIDRIVE_PUBLIC_URL` | `https://drive.example.com` | The site's address (must be `https://`) |
-| `UNIDRIVE_ADMIN_EMAILS` | `you@gmail.com` | Comma-separated admins; always allowed in |
-| `UNIDRIVE_GOOGLE_CLIENT_FILE` | `/secrets/client.json` | The Web application JSON from step 1 |
-| `UNIDRIVE_MASTER_KEY` | *(from `unidrive generate-key`)* | Encrypts sign-ins and every stored piece |
-| `PORT` | `8080` | Port to listen on behind the platform's HTTPS |
-| `FORWARDED_ALLOW_IPS` | `127.0.0.1` | Address of the HTTPS proxy in front of UniDrive |
-
-> **Back up the master key** somewhere safe (e.g. a password manager). Without it, the
-> files stored in the pool can't be decrypted. Keep it and the client file in the hosting
-> platform's secret manager, never in the repo or the image.
-
-### 3. Deploy
-
-```bash
-docker build -t unidrive .
-docker run -d --name unidrive -p 127.0.0.1:8080:8080 \
-  -v unidrive-data:/data \
-  -v /path/to/client.json:/secrets/client.json:ro \
-  -e UNIDRIVE_PUBLIC_URL=https://drive.example.com \
-  -e UNIDRIVE_ADMIN_EMAILS=you@gmail.com \
-  -e UNIDRIVE_GOOGLE_CLIENT_FILE=/secrets/client.json \
-  -e UNIDRIVE_MASTER_KEY="$(cat master.key)" \
-  unidrive
-```
-
-Put an HTTPS reverse proxy in front (e.g. Caddy: `drive.example.com { reverse_proxy 127.0.0.1:8080 }`).
-Requirements for any host: **HTTPS**, a **persistent disk** mounted at `/data` (the
-catalog is a SQLite file), and **exactly one running instance**. A small VM, or a platform
-with persistent volumes, fits; scale-to-zero platforms without a disk (e.g. plain Cloud Run)
-do not.
-
----
-
 ## Command-line reference
 
 | Command | What it does |
 |---|---|
 | `unidrive serve` | Start the web app (this computer only) |
 | `unidrive sync` | Read the drives now and update this computer's file list |
-| `unidrive serve --hosted` | Start as a shared server (optional, see *hosted mode*) |
-| `unidrive generate-key` | Create a master key for a hosted server |
 | `unidrive ls [/path]` | List a folder |
 | `unidrive put FILE [/dest]` | Upload (`--overwrite` to replace; `--to ACCOUNT` one or more times to choose accounts) |
 | `unidrive place PATH --to A [--to B]` | Keep one full copy of a file on each chosen account |
@@ -363,16 +295,8 @@ uploads and downloads themselves are real.
   sign-in asks only for the email address.
 - **Encryption of stored data:** each piece is encrypted with AES-256-GCM in 1 MB segments,
   using a per-piece key derived (HKDF) from the master key; segment order and truncation are
-  authenticated. Recovery metadata (path, size, checksum) is encrypted too. A pool member
-  who opens their Google Drive sees only random bytes.
-- **Hosted sign-in:** Google OAuth with PKCE and a single-use `state` bound to the browser
-  that started it; the ID token is verified and must carry a verified email. Sessions are
-  random 256-bit ids in an `HttpOnly`, `Secure`, `SameSite=Lax`, `__Host-` cookie (only a
-  hash is stored), with 24 h idle and 7-day absolute expiry. Every API call also needs a
-  per-session CSRF token. Sign-in endpoints are rate limited, HSTS is on, and the Host
-  header is checked. Members can only change the accounts they added; only admins manage
-  members. Sign-ins, invitations, connects/disconnects and deletions are written to an
-  audit log (`unidrive.audit`).
+  authenticated. Recovery metadata (path, size, checksum) is encrypted too. Anyone who opens
+  one of your Google Drives sees only random bytes.
 - **Sign-in:** Google OAuth with PKCE via a local loopback redirect. Refresh tokens are
   **encrypted at rest** (Fernet) with the key kept in the **macOS Keychain**, never next to the
   data. Short-lived access tokens are never stored.
@@ -392,15 +316,14 @@ src/unidrive/
   accounts.py        connected accounts; builds a backend per account
   backends/gdrive.py Google Drive backend (OAuth, upload/download/delete)
   backends/local.py  simulated drive for demos and tests
-  secrets.py         master key (OS keychain locally, env var on a server)
+  secrets.py         master key (OS keychain, or the UNIDRIVE_MASTER_KEY env var)
   crypto.py          encryption of stored pieces and their metadata
-  users.py           members, sessions and Google sign-in state (hosted mode)
   paths.py           path/name validation
   categories.py      file-type buckets for the storage view
   jobs.py            background tasks (Google sign-in, moving files)
   cli.py             `unidrive` command
   manifest.py, devicepair.py, keyslot.py, devices.py   multi-computer sync, pairing, passphrase
-  web/app.py         web server + API (local and hosted modes)
+  web/app.py         web server + API (local only)
   web/static/        web app (HTML/CSS/JS, logo)
 tests/               automated tests
 scripts/live_test.py live test against real Google accounts
@@ -410,12 +333,8 @@ desktop/             Electron + React desktop app (src/main, src/renderer, elect
 
 ## Limitations and next steps
 
-- **One server instance (hosted mode only).** The catalog is a SQLite file, so hosted mode runs
-  as a single instance with a persistent disk. The serverless desktop mode has no such limit.
 - **Lost key = lost files.** Without the key, passphrase or a computer that has it, files can't
   be opened. Back up your pairing code (the app reminds you).
-- Everyone in a hosted pool has full access to all files (one shared drive); there are no
-  per-folder permissions yet.
 - **Copies are opt-in.** Automatically placed files have a single copy; choose two or more
   accounts (Save to / Locations) for files you can't afford to lose.
 - Uploads stream through your computer (web uploads are buffered to a temp file first).
