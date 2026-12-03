@@ -1,7 +1,7 @@
 [project]
 name = "unidrive"
 version = "0.1.0"
-description = "POC: pool multiple Google Drive accounts into one unified drive"
+description = "Pool multiple Google Drive accounts into one unified drive"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

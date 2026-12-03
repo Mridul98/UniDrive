@@ -3,8 +3,7 @@
 </p>
 
 <h1 align="center">UniDrive</h1>
-<p align="center"><b>Many Google Drive accounts. One drive.</b><br>
-Proof of concept</p>
+<p align="center"><b>Many Google Drive accounts. One private drive. No server.</b></p>
 
 ---
 
@@ -118,16 +117,20 @@ UNIDRIVE_HOME=~/.unidrive-demo uv run unidrive account add-local personal --capa
 UNIDRIVE_HOME=~/.unidrive-demo uv run unidrive serve     # opens http://127.0.0.1:8765
 ```
 
-### Step 1: Google Cloud setup (one time, ~10 minutes)
+### Step 1: Google Cloud setup (only if the app has no built-in client)
 
-This registers UniDrive with Google so your accounts can grant it access.
+**Skip this step if you installed a release build:** it ships with a Google sign-in client, so
+you can go straight to Step 2. You only need this to run from source or to use your own client
+(for example to avoid sharing the built-in one, or to remove its limits).
+
+This registers UniDrive with Google so your accounts can grant it access (~10 minutes, one time).
 
 1. Open the [Google Cloud console](https://console.cloud.google.com/) and create a new
-   project (e.g. `UniDrive POC`).
+   project (e.g. `UniDrive`).
 2. **Enable the Google Drive API:** *APIs & Services → Library →* search **Google Drive API**
    *→ Enable*. Wait 2–3 minutes for it to take effect.
 3. **OAuth consent screen** (also called *Google Auth Platform*):
-   - App name `UniDrive POC`, your email as support/contact, audience **External**.
+   - App name `UniDrive`, your email as support/contact, audience **External**.
    - *Data access / Scopes:* add `https://www.googleapis.com/auth/drive.file`.
    - *Audience → Test users:* add **every** Gmail address you'll connect.
 4. **Create credentials:** *APIs & Services → Credentials → Create credentials → OAuth client ID*,
@@ -166,6 +169,22 @@ and by account.
 > To avoid this, click **Publish app** on the consent screen.
 
 ---
+
+## Using the built-in Google client: what to know
+
+Release builds ship with the project's Google sign-in client so people don't need a Google
+Cloud account. That is the normal way desktop apps work, with some trade-offs:
+
+| | |
+|---|---|
+| **Pros** | No setup for users. A new computer signs in and pairs in minutes. One client means every computer sees the same files (UniDrive can only see files created through the same client). |
+| **Privacy** | The client only identifies the *app* to Google. It cannot read anyone's files: each person signs in to their own accounts, UniDrive keeps its sign-ins on their own computers, and files are encrypted before upload. The client's owner has no access to other people's data. |
+| **Testing mode** | While the Google app is in *Testing*, only email addresses added as **Test users** (max 100) can sign in, and sign-ins expire every 7 days. Others see "access blocked". |
+| **Publishing** | To let anyone sign in and remove the 7-day expiry, publish the app ("In production"). `drive.file` is a non-sensitive scope, so no security assessment is needed, but Google may review the app name, logo and a privacy policy page. |
+| **Shared quota** | Google applies API rate limits per client, so heavy use by many people shares one budget. If it runs low, request a quota increase or have heavy users bring their own client. |
+| **Not a secret** | The client secret of a desktop app is public by design: anyone can extract it. It cannot access accounts on its own, but someone could use it to impersonate the app's sign-in screen. If it is abused, revoke it in Google Cloud and release a new build; installed apps then need updating. |
+| **Ownership** | Whoever owns the Google Cloud project controls the client: they can see aggregate usage, can disable it (which stops sign-ins for everyone), and are responsible for the consent screen. Use a project owned by your organisation, not a personal account, for anything others rely on. |
+| **Bring your own** | Anyone can replace the built-in client by uploading their own in **Accounts → Upload client file**; a different client means a different set of files, so all of a person's computers must use the same one. |
 
 ## Command-line reference
 
