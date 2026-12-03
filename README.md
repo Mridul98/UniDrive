@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.svg" width="88" alt="UniDrive logo">
+  <img src="assets/logo.jpg" width="120" alt="UniDrive logo">
 </p>
 
 <h1 align="center">UniDrive</h1>
