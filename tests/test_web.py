@@ -242,3 +242,15 @@ def test_search_finds_files_in_any_folder(client):
     assert client.get("/api/search?q=100%25", headers=H).json()["entries"] == []   # % is literal
     assert client.get("/api/search?q=%20", headers=H).json()["entries"] == []
     assert client.get("/api/search?q=nothing-like-this", headers=H).json()["entries"] == []
+
+
+def test_download_progress_reaches_total(client):
+    body = b"y" * 700_000  # split across both drives
+    assert client.post("/api/upload", headers=H, data={"dir": "/"},
+                       files={"file": ("big.bin", body, "application/octet-stream")}).status_code == 200
+    did = "ef" * 8
+    r = client.get(f"/api/download?path=/big.bin&download_id={did}", headers=H)
+    assert r.status_code == 200 and r.content == body
+    assert client.get(f"/api/download/progress?id={did}", headers=H).json() == {
+        "sent": len(body), "total": len(body)}
+    assert client.get("/api/download?path=/big.bin&download_id=bad", headers=H).status_code == 422

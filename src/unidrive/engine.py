@@ -101,8 +101,9 @@ class FileSlice(io.RawIOBase):
 
 
 class _HashingWriter(io.RawIOBase):
-    def __init__(self, out: BinaryIO):
+    def __init__(self, out: BinaryIO, on_write=None):
         self._out, self.sha, self.count = out, hashlib.sha256(), 0
+        self._on_write = on_write  # optional callback(bytes written so far in this piece)
 
     def writable(self) -> bool:
         return True
@@ -110,6 +111,8 @@ class _HashingWriter(io.RawIOBase):
     def write(self, b) -> int:
         self.sha.update(b)
         self.count += len(b)
+        if self._on_write is not None:
+            self._on_write(self.count)
         return self._out.write(b)
 
 
@@ -388,10 +391,11 @@ class UnifiedDrive:
         with self.catalog.connect() as db:
             return self._entry(db, self._require(db, parts), parts, self._labels())
 
-    def get(self, path: str, out: BinaryIO) -> Entry:
+    def get(self, path: str, out: BinaryIO, progress=None) -> Entry:
         """Write the file's bytes to `out`, verifying every piece's checksum.
 
         Callers should write to a temporary location and only keep it on success.
+        `progress(done, total)` is called as bytes arrive from the drives.
         """
         parts = paths.split(path)
         with self.catalog.connect() as db:
@@ -410,7 +414,7 @@ class UnifiedDrive:
         last_error: BaseException | None = None
         for chunks in copies.values():
             try:
-                self._download_copy(chunks, out, entry.path, node.size)
+                self._download_copy(chunks, out, entry.path, node.size, progress)
                 return entry
             except Exception as exc:
                 last_error = exc
@@ -424,11 +428,13 @@ class UnifiedDrive:
         raise last_error
 
     def _download_copy(self, chunks: list[Chunk], out: BinaryIO, logical: str,
-                       size: int) -> None:
+                       size: int, progress=None) -> None:
         total = 0
         master = secrets.master_key() if any(c.enc for c in chunks) else b""
         for c in chunks:
-            w = _HashingWriter(out)
+            base = total
+            w = _HashingWriter(out, None if progress is None
+                               else (lambda n, base=base: progress(min(base + n, size), size)))
             if c.enc:
                 dw = crypto.DecryptingWriter(w, master)
                 self.accounts.backend(c.account_id).download(c.remote_id, dw)

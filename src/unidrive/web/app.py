@@ -171,6 +171,26 @@ def create_app(drive: UnifiedDrive, token: str | None = None,
     jobs = JobManager()
     upload_progress: dict[str, dict] = {}  # upload id -> {sent, total, at}
     upload_lock = threading.Lock()
+
+    def reporter(transfer_id: str):
+        """A progress callback that records bytes moved for a client-chosen transfer id."""
+        if not transfer_id:
+            return None
+
+        def report(done: int, total: int) -> None:
+            with upload_lock:
+                cur = upload_progress.get(transfer_id)
+                if cur is None:
+                    now = time.time()
+                    for k in [k for k, v in upload_progress.items() if now - v["at"] > 3600]:
+                        del upload_progress[k]
+                    if len(upload_progress) >= 500:
+                        return
+                    cur = upload_progress[transfer_id] = {"sent": 0, "total": total, "at": now}
+                cur["sent"] = max(cur["sent"], done)  # a retry never moves the bar back
+                cur["total"], cur["at"] = total, time.time()
+
+        return report
     users = hosted.users if hosted else None
     allowed_hosts = [hosted.config.host] if hosted else ["127.0.0.1", "localhost"]
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
@@ -448,38 +468,24 @@ def create_app(drive: UnifiedDrive, token: str | None = None,
         if upload_id and not re.fullmatch(_UPLOAD_ID, upload_id):
             raise InvalidPath("Invalid upload id.")
 
-        def report(done: int, total: int) -> None:
-            if not upload_id:
-                return
-            with upload_lock:
-                cur = upload_progress.get(upload_id)
-                if cur is None:
-                    now = time.time()
-                    for k in [k for k, v in upload_progress.items() if now - v["at"] > 3600]:
-                        del upload_progress[k]
-                    if len(upload_progress) >= 500:
-                        return
-                    cur = upload_progress[upload_id] = {"sent": 0, "total": total, "at": now}
-                cur["sent"] = max(cur["sent"], done)  # a retry never moves the bar back
-                cur["total"], cur["at"] = total, time.time()
-
         return drive.put(dest, f, size, overwrite=overwrite, targets=ids or None,
-                         progress=report).to_dict()
+                         progress=reporter(upload_id)).to_dict()
 
     @app.get("/api/upload/progress", dependencies=api)
+    @app.get("/api/download/progress", dependencies=api)
     def upload_status(id: str = Query(pattern=_UPLOAD_ID)):
         with upload_lock:
             cur = upload_progress.get(id)
             return {"sent": cur["sent"], "total": cur["total"]} if cur else {"sent": 0, "total": 0}
 
     @app.get("/api/download", dependencies=api)
-    def download(path: str):
+    def download(path: str, download_id: str = Query("", pattern=r"^([0-9a-f]{16,32})?$")):
         if len(path) > paths.MAX_PATH_LEN:
             raise InvalidPath("Path is too long.")
         fd, tmp = tempfile.mkstemp(dir=drive.settings.home, prefix="dl-")
         try:
             with os.fdopen(fd, "wb") as out:
-                entry = drive.get(path, out)
+                entry = drive.get(path, out, progress=reporter(download_id))
         except BaseException:
             Path(tmp).unlink(missing_ok=True)
             raise

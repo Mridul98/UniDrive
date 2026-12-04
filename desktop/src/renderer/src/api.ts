@@ -278,14 +278,39 @@ export class Api {
     })
   }
 
-  async download(path: string): Promise<{ name: string; data: ArrayBuffer }> {
-    const res = await fetch(this.url('/api/download?path=' + encodeURIComponent(path)), {
-      headers: { 'X-UniDrive-Token': this.token }
-    })
-    if (!res.ok) throw new ApiError(await errorText(res))
-    const blob = await res.blob()
-    const name = path.split('/').pop() || 'download'
-    return { name, data: await blob.arrayBuffer() }
+  async download(
+    path: string,
+    onProgress?: (done: number, total: number) => void
+  ): Promise<{ name: string; data: ArrayBuffer }> {
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) =>
+      b.toString(16).padStart(2, '0')
+    ).join('')
+    // The engine first gathers the file from your drives, then hands it over. While it does,
+    // ask it how far along it is.
+    const timer = onProgress
+      ? setInterval(() => {
+          fetch(this.url('/api/download/progress?id=' + id), {
+            headers: { 'X-UniDrive-Token': this.token }
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((p: { sent: number; total: number } | null) => {
+              if (p && p.total > 0) onProgress?.(p.sent, p.total)
+            })
+            .catch(() => undefined)
+        }, 700)
+      : null
+    try {
+      const res = await fetch(
+        this.url('/api/download?path=' + encodeURIComponent(path) + '&download_id=' + id),
+        { headers: { 'X-UniDrive-Token': this.token } }
+      )
+      if (!res.ok) throw new ApiError(await errorText(res))
+      const blob = await res.blob()
+      const name = path.split('/').pop() || 'download'
+      return { name, data: await blob.arrayBuffer() }
+    } finally {
+      if (timer) clearInterval(timer)
+    }
   }
 }
 

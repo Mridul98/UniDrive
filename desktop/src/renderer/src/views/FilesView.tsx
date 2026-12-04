@@ -214,19 +214,62 @@ export function FilesView(): ReactNode {
 
   /* ----------------------------------------------------------- download */
 
+  /**
+   * Fetch one file from the drives, showing it in the transfers panel with real progress.
+   * The caller saves the file, then calls `finish()` so the panel shows it as saved.
+   */
+  const fetchTracked = useCallback(
+    async (
+      entry: Entry
+    ): Promise<{ name: string; data: ArrayBuffer; finish: () => void }> => {
+      if (!api) throw new Error('Not connected to the engine.')
+      const id = uploadSeq++
+      setUploads((u) => [
+        ...u,
+        { id, kind: 'download', name: entry.name, loaded: 0, total: entry.size }
+      ])
+      const patch = (p: Partial<UploadItem>): void =>
+        setUploads((u) => u.map((x) => (x.id === id ? { ...x, ...p } : x)))
+      const clearSoon = (): void => {
+        window.setTimeout(() => setUploads((u) => (u.every((x) => x.done) ? [] : u)), 4000)
+      }
+      try {
+        const got = await api.download(entry.path, (stored, storedTotal) =>
+          patch({ stored, storedTotal })
+        )
+        patch({ loaded: Math.max(entry.size, 1) })
+        return {
+          ...got,
+          finish: () => {
+            patch({ done: true })
+            clearSoon()
+          }
+        }
+      } catch (e) {
+        patch({
+          error: `Couldn't download "${entry.name}": ${e instanceof Error ? e.message : String(e)}`,
+          done: true
+        })
+        clearSoon()
+        throw e
+      }
+    },
+    [api, setUploads]
+  )
+
   const download = useCallback(
     async (entry: Entry) => {
       if (!api) return
-      toast(`Downloading "${entry.name}"…`)
       try {
-        const { name, data } = await api.download(entry.path)
+        const { name, data, finish } = await fetchTracked(entry)
         const saved = await window.ud.saveFile(name, data)
+        finish()
         toast(saved ? `Saved ${name}` : 'Download cancelled')
       } catch (e) {
         toast(e instanceof Error ? e.message : 'Download failed', true)
       }
     },
-    [api, toast]
+    [api, toast, fetchTracked]
   )
 
   /** Save several files and/or whole folders into one folder the person picks once. */
@@ -256,8 +299,9 @@ export function FilesView(): ReactNode {
             jobId: null
           })
           try {
-            const { data } = await api.download(entry.path)
+            const { data, finish } = await fetchTracked(entry)
             await window.ud.writeInto(rel, data)
+            finish()
             done += 1
           } catch (e) {
             failed.push(`${entry.name} (${e instanceof Error ? e.message : 'failed'})`)
@@ -276,7 +320,7 @@ export function FilesView(): ReactNode {
         setJob(null)
       }
     },
-    [api, setJob, toast]
+    [api, setJob, toast, fetchTracked]
   )
 
   const open = useCallback(
