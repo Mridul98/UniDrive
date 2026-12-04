@@ -36,6 +36,7 @@ export interface UpdateNotice {
 export interface UploadItem {
   id: number
   name: string
+  kind?: 'upload' | 'download'
   loaded: number
   total: number
   /** Bytes already stored on the drives; set once the file has reached the engine. */

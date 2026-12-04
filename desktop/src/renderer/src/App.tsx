@@ -96,10 +96,10 @@ function UploadQueue(): ReactNode {
   if (uploads.length === 0) return null
   const finished = uploads.filter((u) => u.done).length
   return (
-    <div className="upload-queue" role="region" aria-label="Uploads">
+    <div className="upload-queue" role="region" aria-label="Transfers">
       <div className="uq-head">
         <b>
-          Uploads ({finished}/{uploads.length})
+          Transfers ({finished}/{uploads.length})
         </b>
         {finished > 0 && (
           <button
@@ -134,8 +134,16 @@ function UploadQueue(): ReactNode {
             {u.error
               ? u.error
               : u.done
-                ? 'Done'
-                : u.stored !== undefined && u.storedTotal
+                ? u.kind === 'download'
+                  ? 'Saved'
+                  : 'Done'
+                : u.kind === 'download'
+                  ? u.stored !== undefined && u.storedTotal
+                    ? `Downloading from your drives · ${fmtBytes(u.stored)} / ${fmtBytes(u.storedTotal)}`
+                    : u.loaded > 0
+                      ? 'Saving…'
+                      : 'Starting download…'
+                  : u.stored !== undefined && u.storedTotal
                   ? `Uploading to your drives · ${fmtBytes(u.stored)} / ${fmtBytes(u.storedTotal)}`
                   : u.loaded >= u.total && u.total > 0
                     ? 'Preparing upload…'
