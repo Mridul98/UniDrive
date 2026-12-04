@@ -44,6 +44,11 @@ def main() -> int:
     ]
     subprocess.run(cmd, check=True, cwd=ROOT)
     shutil.move(str(tmp / "unidrive-server"), str(OUT))
+    # The Google library ships descriptions of ~600 APIs (about 110 MB); UniDrive only uses Drive.
+    for docs in OUT.glob("**/discovery_cache/documents"):
+        for f in docs.glob("*.json"):
+            if f.name != "drive.v3.json":
+                f.unlink()
     exe = OUT / ("unidrive-server.exe" if os.name == "nt" else "unidrive-server")
     if not exe.is_file():
         print("Build finished but the engine program is missing.", file=sys.stderr)

@@ -18,11 +18,13 @@ extraResources:
     filter: ['**/*']
 npmRebuild: false
 win:
+  electronLanguages: [en-US]
   target:
     - target: nsis
       arch: [x64]
   icon: build/icon.ico
 mac:
+  electronLanguages: [en-US, en]
   target:
     - target: dmg
       arch: [arm64]
