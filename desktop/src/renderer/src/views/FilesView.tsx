@@ -229,6 +229,56 @@ export function FilesView(): ReactNode {
     [api, toast]
   )
 
+  /** Save several files and/or whole folders into one folder the person picks once. */
+  const downloadMany = useCallback(
+    async (items: Entry[]) => {
+      if (!api) return
+      const folder = await window.ud.chooseFolder()
+      if (!folder) return
+      const files: { entry: Entry; rel: string }[] = []
+      const failed: string[] = []
+      try {
+        setJob({ text: 'Listing the files to download…', jobId: null })
+        const walk = async (e: Entry, prefix: string): Promise<void> => {
+          if (!e.is_dir) {
+            files.push({ entry: e, rel: prefix + e.name })
+            return
+          }
+          const r = await api.ls(e.path)
+          for (const c of r.entries) await walk(c, prefix + e.name + '/')
+        }
+        for (const it of items) await walk(it, '')
+        if (files.length > 200 && !window.confirm(`Download ${files.length} files?`)) return
+        let done = 0
+        for (const { entry, rel } of files) {
+          setJob({
+            text: `Downloading ${done + 1} of ${files.length}: ${entry.name}`,
+            jobId: null
+          })
+          try {
+            const { data } = await api.download(entry.path)
+            await window.ud.writeInto(rel, data)
+            done += 1
+          } catch (e) {
+            failed.push(`${entry.name} (${e instanceof Error ? e.message : 'failed'})`)
+          }
+        }
+        if (failed.length)
+          toast(
+            `Saved ${done} of ${files.length} files. Could not download: ${failed.join('; ')}`,
+            true
+          )
+        else toast(`Saved ${done} file${done === 1 ? '' : 's'}`)
+        if (done > 0) void window.ud.openDownloadFolder()
+      } catch (e) {
+        toast(e instanceof Error ? e.message : 'Download failed', true)
+      } finally {
+        setJob(null)
+      }
+    },
+    [api, setJob, toast]
+  )
+
   const open = useCallback(
     (entry: Entry) => {
       if (entry.is_dir) {
@@ -245,6 +295,7 @@ export function FilesView(): ReactNode {
     async (entry: Entry) => {
       const items = [
         { id: 'open', label: entry.is_dir ? 'Open' : 'Download' },
+        ...(entry.is_dir ? [{ id: 'downloadFolder', label: 'Download folder…' }] : []),
         ...(query.trim() ? [{ id: 'reveal', label: 'Show in folder' }] : []),
         { id: 'rename', label: 'Rename…' },
         { id: 'move', label: 'Move to…' },
@@ -254,6 +305,7 @@ export function FilesView(): ReactNode {
       ]
       const clicked = await window.ud.contextMenu(items)
       if (clicked === 'open') open(entry)
+      else if (clicked === 'downloadFolder') void downloadMany([entry])
       else if (clicked === 'reveal') {
         setQuery('')
         setCwd(parentOf(entry.path))
@@ -263,20 +315,22 @@ export function FilesView(): ReactNode {
       else if (clicked === 'locations') setModal({ kind: 'locations', entry })
       else if (clicked === 'delete') setModal({ kind: 'delete', entry })
     },
-    [open, query, setSelected]
+    [open, query, setSelected, downloadMany]
   )
 
   const bulkMenu = useCallback(
     async (items: Entry[]) => {
       const clicked = await window.ud.contextMenu([
+        { id: 'download', label: `Download ${items.length} items…` },
         { id: 'move', label: `Move ${items.length} items to…` },
         { id: 'sep', type: 'separator' as const },
         { id: 'delete', label: `Delete ${items.length} items` }
       ])
-      if (clicked === 'move') setModal({ kind: 'bulkMove', entries: items })
+      if (clicked === 'download') void downloadMany(items)
+      else if (clicked === 'move') setModal({ kind: 'bulkMove', entries: items })
       else if (clicked === 'delete') setModal({ kind: 'bulkDelete', entries: items })
     },
-    []
+    [downloadMany]
   )
 
   const blankMenu = useCallback(async () => {
@@ -526,6 +580,12 @@ export function FilesView(): ReactNode {
         {picked.length > 1 && (
           <div className="bulk-bar" role="toolbar" aria-label="Selected items">
             <b>{picked.length} selected</b>
+            <button
+              className="btn"
+              onClick={() => void downloadMany(rows.filter((x) => picked.includes(x.path)))}
+            >
+              <Icon name="download" size={14} /> Download
+            </button>
             <button
               className="btn"
               onClick={() => setModal({ kind: 'bulkMove', entries: rows.filter((x) => picked.includes(x.path)) })}
