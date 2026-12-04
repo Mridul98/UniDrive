@@ -62,7 +62,14 @@ function createWindow(): void {
     }
   })
 
-  win.once('ready-to-show', () => win?.show())
+  win.once('ready-to-show', () => {
+    if (win && !win.isDestroyed()) win.show()
+  })
+
+  win.on('closed', () => {
+    // Drop the reference: touching a closed window throws "Object has been destroyed".
+    win = null
+  })
 
   win.on('close', (e) => {
     if (!quitting && loadSettings().minimizeToTray && tray) {
@@ -91,6 +98,7 @@ function createTray(): void {
   tray = new Tray(process.platform === 'win32' ? image : image.resize({ width: 18, height: 18 }))
   tray.setToolTip('UniDrive')
   const restore = (): void => {
+    if (!win || win.isDestroyed()) createWindow()
     win?.show()
     if (win?.isMinimized()) win.restore()
     win?.focus()
@@ -116,6 +124,7 @@ if (!gotLock) {
   app.quit()
 } else {
   app.on('second-instance', () => {
+    if (!win || win.isDestroyed()) createWindow()
     win?.show()
     if (win?.isMinimized()) win.restore()
     win?.focus()
@@ -135,7 +144,8 @@ if (!gotLock) {
     registerIpc(backend, getWindow)
 
     backend.onState((state, detail) => {
-      win?.webContents.send('backend-state', { state, detail })
+      if (win && !win.isDestroyed() && !win.webContents.isDestroyed())
+        win.webContents.send('backend-state', { state, detail })
     })
     await backend.start()
 
