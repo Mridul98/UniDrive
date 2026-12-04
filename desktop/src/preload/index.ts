@@ -1,5 +1,12 @@
 import { contextBridge, ipcRenderer } from 'electron'
 
+export interface UpdateInfo {
+  current: string
+  latest: string
+  url: string
+  available: boolean
+}
+
 export type BackendState = 'starting' | 'ready' | 'crashed' | 'stopped'
 
 export interface BackendInfo {
@@ -48,6 +55,8 @@ const api = {
   setTheme: (mode: 'system' | 'light' | 'dark'): Promise<Settings> =>
     ipcRenderer.invoke('theme:set', mode),
 
+  checkForUpdate: (): Promise<{ ok: true; info: UpdateInfo } | { ok: false; error: string }> =>
+    ipcRenderer.invoke('app:check-update'),
   appInfo: (): Promise<{ version: string; platform: string; electron: string; chrome: string }> =>
     ipcRenderer.invoke('app:info'),
 

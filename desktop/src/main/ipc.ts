@@ -4,6 +4,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import type { BackendManager } from './backend'
 import { loadSettings, saveSettings } from './settings'
+import { checkForUpdate } from './updates'
 
 export interface ContextMenuItem {
   id: string
@@ -130,6 +131,14 @@ export function registerIpc(backend: BackendManager, getWindow: () => BrowserWin
   ipcMain.handle('settings:get', () => loadSettings())
 
   ipcMain.handle('settings:set', (_e, patch: object) => saveSettings(patch))
+
+  ipcMain.handle('app:check-update', async () => {
+    try {
+      return { ok: true as const, info: await checkForUpdate() }
+    } catch (e) {
+      return { ok: false as const, error: e instanceof Error ? e.message : String(e) }
+    }
+  })
 
   ipcMain.handle('app:info', () => ({
     version: app.getVersion(),

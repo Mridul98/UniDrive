@@ -508,7 +508,7 @@ function ComputersList(): ReactNode {
 }
 
 export function SettingsView(): ReactNode {
-  const { backend, restartBackend, toast } = useStore()
+  const { backend, restartBackend, toast, checkUpdate } = useStore()
   const { api } = useStore()
   const [pairing, setPairing] = useState<'show' | 'enter' | 'passphrase' | null>(null)
   const [phrase, setPhrase] = useState<boolean | null>(null)
@@ -524,6 +524,7 @@ export function SettingsView(): ReactNode {
   const [settings, setSettings] = useState<{ theme: string; minimizeToTray: boolean } | null>(null)
   const [info, setInfo] = useState<Info | null>(null)
   const [restarting, setRestarting] = useState(false)
+  const [checking, setChecking] = useState(false)
 
   useEffect(() => {
     void window.ud.getSettings().then(setSettings)
@@ -665,6 +666,20 @@ export function SettingsView(): ReactNode {
           <b>{info?.electron}</b>
           <span>Chromium</span>
           <b>{info?.chrome}</b>
+        </div>
+        <div className="about-update">
+          <button
+            className="btn"
+            disabled={checking}
+            onClick={() => {
+              setChecking(true)
+              void checkUpdate()
+                .then((m) => toast(m))
+                .finally(() => setChecking(false))
+            }}
+          >
+            {checking ? 'Checking…' : 'Check for updates'}
+          </button>
         </div>
         <p className="pop-note">Many Google Drive accounts. One drive.</p>
       </section>
