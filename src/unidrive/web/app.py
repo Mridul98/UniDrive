@@ -190,7 +190,16 @@ def create_app(drive: UnifiedDrive, token: str | None = None,
             if int(length) > drive.settings.max_upload_bytes + 1024 * 1024:
                 return JSONResponse({"error": "File is larger than the upload limit."},
                                     status_code=413)
-        response = await call_next(request)
+        try:
+            response = await call_next(request)
+        except Exception as exc:
+            # Answer here (inside the CORS layer) so the desktop app can read the error
+            # instead of reporting a bare "network error".
+            log.exception("Unhandled error")
+            from ..backends.gdrive import describe_error
+            return JSONResponse(
+                {"error": describe_error(exc) or "Something went wrong. Check the server log."},
+                status_code=502 if describe_error(exc) else 500)
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -394,6 +403,10 @@ def create_app(drive: UnifiedDrive, token: str | None = None,
             raise InvalidPath("Path is too long.")
         return {"path": paths.join(paths.split(path)),
                 "entries": [e.to_dict() for e in drive.ls(path)]}
+
+    @app.get("/api/search", dependencies=api)
+    def search(q: str = Query(max_length=100)):
+        return {"query": q, "entries": [e.to_dict() for e in drive.search(q)]}
 
     @app.get("/api/usage", dependencies=api)
     def usage():

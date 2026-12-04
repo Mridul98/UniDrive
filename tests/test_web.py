@@ -209,3 +209,36 @@ def test_upload_progress_reaches_total(client):
     r = client.post("/api/upload", headers=H, data={"dir": "/", "upload_id": "bad id"},
                     files={"file": ("a.bin", b"1", "application/octet-stream")})
     assert r.status_code == 400
+
+
+def test_unexpected_error_is_readable_and_has_cors_headers(tmp_path, monkeypatch):
+    """A crash inside an upload must reach the desktop app as a readable error, not as a
+    bare 'network error' (which is what a response without CORS headers looks like)."""
+    s = Settings(home=tmp_path / "home", reserve_bytes=0, max_upload_bytes=1024 * 1024)
+    d = UnifiedDrive(s)
+    d.accounts.add_local("drive-a", 512 * 1024)
+
+    def boom(*a, **k):
+        raise RuntimeError("kaboom")
+
+    monkeypatch.setattr(d, "put", boom)
+    c = TestClient(create_app(d, TOKEN, cors_origins=("app://unidrive",)),
+                   base_url="http://127.0.0.1", raise_server_exceptions=False)
+    r = c.post("/api/upload", headers={**H, "Origin": "app://unidrive"}, data={"dir": "/"},
+               files={"file": ("a.bin", b"1", "application/octet-stream")})
+    assert r.status_code == 500
+    assert r.json()["error"]
+    assert r.headers["access-control-allow-origin"] == "app://unidrive"
+
+
+def test_search_finds_files_in_any_folder(client):
+    client.post("/api/mkdir", json={"path": "/docs"}, headers=H)
+    for d, n in (("/", "Budget_2026.xlsx"), ("/docs", "budget draft.txt"), ("/docs", "photo.png")):
+        r = client.post("/api/upload", headers=H, data={"dir": d},
+                        files={"file": (n, b"x", "application/octet-stream")})
+        assert r.status_code == 200, r.text
+    r = client.get("/api/search?q=BUDGET", headers=H).json()
+    assert sorted(e["path"] for e in r["entries"]) == ["/Budget_2026.xlsx", "/docs/budget draft.txt"]
+    assert client.get("/api/search?q=100%25", headers=H).json()["entries"] == []   # % is literal
+    assert client.get("/api/search?q=%20", headers=H).json()["entries"] == []
+    assert client.get("/api/search?q=nothing-like-this", headers=H).json()["entries"] == []

@@ -60,6 +60,10 @@ export class Api {
     return this.req<LsResult>('GET', '/api/ls?path=' + encodeURIComponent(path))
   }
 
+  search(q: string): Promise<LsResult> {
+    return this.req<LsResult>('GET', '/api/search?q=' + encodeURIComponent(q))
+  }
+
   usage(): Promise<Usage> {
     return this.req<Usage>('GET', '/api/usage')
   }
@@ -258,11 +262,17 @@ export class Api {
       }
       xhr.onerror = () => {
         stopPolling()
-        reject(new ApiError('Upload failed (network error).'))
+        reject(
+          new ApiError(
+            'Lost contact with the UniDrive engine on this computer. It may have stopped or ' +
+              'restarted, or the computer went to sleep during a long upload. Check that the ' +
+              'engine is running, then try again.'
+          )
+        )
       }
       xhr.onabort = () => {
         stopPolling()
-        reject(new ApiError('Upload cancelled.'))
+        reject(new ApiError('Upload cancelled before it finished.'))
       }
       xhr.send(fd)
     })

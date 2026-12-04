@@ -1,7 +1,7 @@
 import { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, shell } from 'electron'
-import { writeFile } from 'node:fs/promises'
+import { access, mkdir, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import type { BackendManager } from './backend'
 import { loadSettings, saveSettings } from './settings'
 
@@ -12,6 +12,34 @@ export interface ContextMenuItem {
   enabled?: boolean
   checked?: boolean
 }
+
+/** Make one path segment safe to use as a file or folder name on any OS. */
+function safeSegment(name: string): string {
+  const cleaned = name
+    // eslint-disable-next-line no-control-regex
+    .replace(/[<>:"|?*\\/\u0000-\u001f]/g, '_')
+    .replace(/[. ]+$/, '')
+    .trim()
+  return cleaned && cleaned !== '.' && cleaned !== '..' ? cleaned.slice(0, 200) : '_'
+}
+
+async function freeName(path: string): Promise<string> {
+  const ext = extname(path)
+  const stem = path.slice(0, path.length - ext.length)
+  let candidate = path
+  for (let n = 1; n < 1000; n++) {
+    try {
+      await access(candidate)
+    } catch {
+      return candidate
+    }
+    candidate = `${stem} (${n})${ext}`
+  }
+  return candidate
+}
+
+// The folder the person picked for a multi-file download. Files are only ever written inside it.
+let downloadDir: string | null = null
 
 export function registerIpc(backend: BackendManager, getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('backend:get', () => backend.getInfo())
@@ -35,6 +63,33 @@ export function registerIpc(backend: BackendManager, getWindow: () => BrowserWin
     await writeFile(filePath, Buffer.from(data))
     shell.showItemInFolder(filePath)
     return true
+  })
+
+  ipcMain.handle('dialog:choose-folder', async () => {
+    const win = getWindow()
+    if (!win) return null
+    const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+      title: 'Choose where to save the files',
+      properties: ['openDirectory', 'createDirectory']
+    })
+    downloadDir = canceled || !filePaths[0] ? null : filePaths[0]
+    return downloadDir
+  })
+
+  ipcMain.handle('file:write-into', async (_e, relPath: string, data: ArrayBuffer) => {
+    if (!downloadDir) throw new Error('No download folder was chosen.')
+    const segments = String(relPath).split('/').filter(Boolean).map(safeSegment)
+    if (segments.length === 0) throw new Error('Invalid file name.')
+    const target = resolve(downloadDir, ...segments)
+    if (!target.startsWith(downloadDir + sep)) throw new Error('Invalid file name.')
+    await mkdir(dirname(target), { recursive: true })
+    const finalPath = await freeName(target)
+    await writeFile(finalPath, Buffer.from(data))
+    return basename(finalPath)
+  })
+
+  ipcMain.handle('file:open-download-folder', async () => {
+    if (downloadDir) await shell.openPath(downloadDir)
   })
 
   ipcMain.handle('menu:context', (e, items: ContextMenuItem[]) => {

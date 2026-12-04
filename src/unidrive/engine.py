@@ -363,6 +363,26 @@ class UnifiedDrive:
             return [self._entry(db, c, parts + [c.name], labels)
                     for c in self.catalog.children(db, node.id)]
 
+    def search(self, query: str, limit: int = 200) -> list[Entry]:
+        """Files and folders anywhere in the drive whose name contains `query` (any case)."""
+        needle = query.strip().lower()
+        if not needle:
+            return []
+        like = "%" + needle.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        labels = self._labels()
+        with self.catalog.connect() as db:
+            rows = db.execute(
+                "SELECT id FROM nodes WHERE parent_id IS NOT NULL AND lower(name) LIKE ? "
+                "ESCAPE '\\' ORDER BY is_dir DESC, lower(name) LIMIT ?", (like, limit)).fetchall()
+            out = []
+            for r in rows:
+                node = self.catalog.get(db, r["id"])
+                if node is None:
+                    continue
+                parts = self.catalog.path_of(db, node.id)
+                out.append(self._entry(db, node, parts, labels))
+            return out
+
     def stat(self, path: str) -> Entry:
         parts = paths.split(path)
         with self.catalog.connect() as db:

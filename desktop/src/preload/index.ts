@@ -34,6 +34,10 @@ const api = {
 
   saveFile: (defaultName: string, data: ArrayBuffer): Promise<boolean> =>
     ipcRenderer.invoke('dialog:save', defaultName, data),
+  chooseFolder: (): Promise<string | null> => ipcRenderer.invoke('dialog:choose-folder'),
+  writeInto: (relPath: string, data: ArrayBuffer): Promise<string> =>
+    ipcRenderer.invoke('file:write-into', relPath, data),
+  openDownloadFolder: (): Promise<void> => ipcRenderer.invoke('file:open-download-folder'),
   contextMenu: (items: ContextMenuItem[]): Promise<string | null> =>
     ipcRenderer.invoke('menu:context', items),
   openDataFolder: (): Promise<string> => ipcRenderer.invoke('shell:open-data'),
