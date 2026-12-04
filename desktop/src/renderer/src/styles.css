@@ -441,3 +441,17 @@ p { margin: 6px 0; }
 .col-loc { width: auto; min-width: 260px; }
 .chip.loc { white-space: normal; overflow-wrap: anywhere; }
 .about-update { margin-top: 10px; }
+
+/* segmented space bars */
+.meter-seg { display: flex; }
+.meter-seg .seg { height: 100%; flex: none; transition: width 0.3s; }
+.seg-mine { background: var(--accent); }
+.seg-other { background: var(--axis); opacity: 0.55; }
+.seg-reserve { background: repeating-linear-gradient(45deg, var(--axis) 0 3px, transparent 3px 6px); opacity: 0.45; }
+.meter-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 6px 0 2px; font-size: 12px; color: var(--ink-2); }
+.meter-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.lg { width: 9px; height: 9px; border-radius: 2.5px; display: inline-block; flex: none; }
+.lg-mine { background: var(--accent); }
+.lg-other { background: var(--axis); opacity: 0.55; }
+.lg-reserve { background: repeating-linear-gradient(45deg, var(--axis) 0 2px, transparent 2px 4px); border: 1px solid var(--axis); }
+.lg-free { background: var(--track); border: 1px solid var(--ring); }
