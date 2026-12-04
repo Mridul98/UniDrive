@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { useStore } from '../store'
 import { fmtBytes, parentOf, catColor } from '../util'
-import { EmptyState, Icon, Meter, Spinner, StatusChip } from '../ui'
+import { EmptyState, Icon, Meter, MeterLegend, Spinner, StatusChip } from '../ui'
 
 export function StorageView(): ReactNode {
   const { api, usage, refreshUsage, openFolder } = useStore()
@@ -48,10 +48,28 @@ export function StorageView(): ReactNode {
           </span>
           <span className="pool-sub">
             of {usage.pool.total === null ? '∞' : fmtBytes(usage.pool.total)} ·{' '}
-            {poolPct.toFixed(0)}% used
+            {poolPct.toFixed(0)}% of all Google storage in use
           </span>
         </div>
-        {usage.pool.total !== null && <Meter used={usage.pool.used} total={usage.pool.total} height={8} />}
+        {usage.pool.total !== null && (
+          <>
+            <Meter
+              used={usage.pool.used}
+              total={usage.pool.total}
+              overlay={usage.drives.reduce((n, d) => n + (d.unidrive_bytes || 0), 0)}
+              free={usage.pool.free}
+              height={8}
+            />
+            <MeterLegend
+              mine={fmtBytes(usage.drives.reduce((n, d) => n + (d.unidrive_bytes || 0), 0))}
+              other={fmtBytes(
+                Math.max(0, usage.pool.used - usage.drives.reduce((n, d) => n + (d.unidrive_bytes || 0), 0))
+              )}
+              free={fmtBytes(usage.pool.free)}
+              reserved={fmtBytes(Math.max(0, usage.pool.total - usage.pool.used - (usage.pool.free ?? 0)))}
+            />
+          </>
+        )}
         <p className="pool-sub2">
           {usage.files} file{usage.files === 1 ? '' : 's'} · {fmtBytes(usage.stored_bytes)} stored by
           UniDrive across {usage.drives.length} account{usage.drives.length === 1 ? '' : 's'}
@@ -95,13 +113,22 @@ export function StorageView(): ReactNode {
                 </span>
                 <StatusChip status={d.status} enabled={d.enabled} message={d.message} />
               </div>
-              <Meter used={d.used ?? 0} total={d.total} overlay={d.unidrive_bytes} />
+              <Meter used={d.used ?? 0} total={d.total} overlay={d.unidrive_bytes} free={d.free} />
+              <MeterLegend
+                mine={fmtBytes(d.unidrive_bytes)}
+                other={fmtBytes(Math.max(0, (d.used ?? 0) - d.unidrive_bytes))}
+                free={d.total === null ? null : fmtBytes(d.free ?? 0)}
+                reserved={
+                  d.total === null || d.free === null
+                    ? null
+                    : fmtBytes(Math.max(0, d.total - (d.used ?? 0) - d.free))
+                }
+              />
               <div className="drive-meta">
                 <span>
-                  {d.total === null ? 'Unlimited' : `${fmtBytes(d.used ?? 0)} / ${fmtBytes(d.total)}`}
-                </span>
-                <span>
-                  <b className="accent-dot" /> {fmtBytes(d.unidrive_bytes)} UniDrive data
+                  {d.total === null
+                    ? 'Unlimited'
+                    : `Google account: ${fmtBytes(d.used ?? 0)} of ${fmtBytes(d.total)} used`}
                 </span>
                 <span>
                   {d.files} file{d.files === 1 ? '' : 's'}

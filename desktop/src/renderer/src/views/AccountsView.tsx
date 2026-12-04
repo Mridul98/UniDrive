@@ -3,7 +3,7 @@ import { pollJob } from '../api'
 import { useStore } from '../store'
 import type { AccountsResult, ConnectResult, DisconnectResult, DriveInfo } from '../types'
 import { fmtBytes } from '../util'
-import { EmptyState, Icon, Meter, Modal, Spinner, StatusChip } from '../ui'
+import { EmptyState, Icon, Meter, MeterLegend, Modal, Spinner, StatusChip } from '../ui'
 import { GoogleSetup } from './GoogleSetup'
 
 export function AccountsView(): ReactNode {
@@ -177,12 +177,23 @@ export function AccountsView(): ReactNode {
                 <StatusChip status={a.status} enabled={a.enabled} message={a.message} />
                 {a.can_manage === false && <span className="chip">managed by {a.owner}</span>}
               </div>
-              <Meter used={a.used ?? 0} total={a.total} overlay={a.unidrive_bytes} />
+              <Meter used={a.used ?? 0} total={a.total} overlay={a.unidrive_bytes} free={a.free} />
+              <MeterLegend
+                mine={fmtBytes(a.unidrive_bytes)}
+                other={fmtBytes(Math.max(0, (a.used ?? 0) - a.unidrive_bytes))}
+                free={a.total === null ? null : fmtBytes(a.free ?? 0)}
+                reserved={
+                  a.total === null || a.free === null
+                    ? null
+                    : fmtBytes(Math.max(0, a.total - (a.used ?? 0) - a.free))
+                }
+              />
               <div className="acct-meta">
                 <span>
-                  {a.total === null ? 'Unlimited' : `${fmtBytes(a.used ?? 0)} / ${fmtBytes(a.total)} used`}
+                  {a.total === null
+                    ? 'Unlimited'
+                    : `Google account: ${fmtBytes(a.used ?? 0)} of ${fmtBytes(a.total)} used`}
                 </span>
-                <span>{fmtBytes(a.free ?? null)} free for new files</span>
                 <span>
                   {a.files} file{a.files === 1 ? '' : 's'}
                 </span>

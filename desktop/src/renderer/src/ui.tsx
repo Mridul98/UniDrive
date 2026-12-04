@@ -61,23 +61,77 @@ export function Logo({ size = 26 }: { size?: number }): ReactNode {
 
 /* ---------------------------------------------------------------- pieces */
 
+/**
+ * Space bar for one account (or the whole pool), split into what is actually in it:
+ * UniDrive's own data, everything else on the Google account (Gmail, Photos, other Drive
+ * files), the safety reserve kept free for Gmail/Photos, and what is still free for UniDrive.
+ */
 export function Meter({
   used,
   total,
   overlay,
+  free,
   height = 6
 }: {
   used: number
   total: number | null
+  /** Bytes UniDrive itself stores. */
   overlay?: number
+  /** Bytes still available for new UniDrive files (after the reserve). */
+  free?: number | null
   height?: number
 }): ReactNode {
-  const pct = total ? Math.min(100, (used / total) * 100) : 0
-  const opct = total && overlay ? Math.min(100, (overlay / total) * 100) : 0
+  if (!total) return <div className="meter" style={{ height }} />
+  const pct = (n: number): number => Math.max(0, Math.min(100, (n / total) * 100))
+  const mine = Math.min(overlay ?? 0, used)
+  const other = Math.max(0, used - mine)
+  const reserved = free === null || free === undefined ? 0 : Math.max(0, total - used - free)
+  // Keep a small but real stripe visible for tiny amounts, so "something is stored" shows.
+  const minePct = mine > 0 ? Math.max(pct(mine), 1.2) : 0
   return (
-    <div className="meter" style={{ height }}>
-      <div className="meter-fill" style={{ width: `${pct}%` }} />
-      {opct > 0 && <div className="meter-overlay" style={{ width: `${opct}%` }} />}
+    <div
+      className="meter meter-seg"
+      style={{ height }}
+      role="img"
+      aria-label={`UniDrive ${Math.round(pct(mine))}%, other Google data ${Math.round(pct(other))}%`}
+    >
+      <div className="seg seg-mine" style={{ width: `${minePct}%` }} />
+      <div className="seg seg-other" style={{ width: `${pct(other)}%` }} />
+      <div className="seg seg-reserve" style={{ width: `${pct(reserved)}%` }} />
+    </div>
+  )
+}
+
+/** The key that explains the colours in a Meter. */
+export function MeterLegend({
+  mine,
+  other,
+  free,
+  reserved
+}: {
+  mine: string
+  other: string
+  free: string | null
+  reserved?: string | null
+}): ReactNode {
+  return (
+    <div className="meter-legend">
+      <span>
+        <i className="lg lg-mine" /> UniDrive {mine}
+      </span>
+      <span>
+        <i className="lg lg-other" /> Other Google data {other}
+      </span>
+      {reserved && (
+        <span title="Space UniDrive leaves free so Gmail and Photos keep working">
+          <i className="lg lg-reserve" /> Reserved {reserved}
+        </span>
+      )}
+      {free !== null && (
+        <span>
+          <i className="lg lg-free" /> Free for UniDrive {free}
+        </span>
+      )}
     </div>
   )
 }
