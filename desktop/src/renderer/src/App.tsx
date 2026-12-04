@@ -92,10 +92,25 @@ function Toasts(): ReactNode {
 }
 
 function UploadQueue(): ReactNode {
-  const { uploads } = useStore()
+  const { uploads, setUploads } = useStore()
   if (uploads.length === 0) return null
+  const finished = uploads.filter((u) => u.done).length
   return (
-    <div className="upload-queue">
+    <div className="upload-queue" role="region" aria-label="Uploads">
+      <div className="uq-head">
+        <b>
+          Uploads ({finished}/{uploads.length})
+        </b>
+        {finished > 0 && (
+          <button
+            className="uq-clear"
+            onClick={() => setUploads((list) => list.filter((x) => !x.done))}
+          >
+            Clear finished
+          </button>
+        )}
+      </div>
+      <div className="uq-list">
       {uploads.map((u) => (
         <div className={`uq-item${u.error ? ' err' : ''}`} key={u.id}>
           <span className="uq-name" title={u.name}>
@@ -128,6 +143,7 @@ function UploadQueue(): ReactNode {
           </span>
         </div>
       ))}
+      </div>
     </div>
   )
 }

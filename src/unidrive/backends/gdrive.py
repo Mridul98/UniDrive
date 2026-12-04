@@ -218,7 +218,20 @@ def authorize(client_secret_path: Path, login_hint: str | None = None,
 def describe_error(exc: BaseException) -> str | None:
     """A short, user-facing explanation for Google API / sign-in failures (else None)."""
     if isinstance(exc, HttpError):
-        return f"Google Drive error ({exc.resp.status}): {exc.reason}"
+        status = exc.resp.status
+        reason = str(exc.reason or "").strip() or "no details given"
+        hint = {
+            401: "The sign-in for this Google account is no longer valid. Reconnect it in the "
+                 "Accounts tab.",
+            403: "Google refused the request. Common causes: the account is out of space, or "
+                 "Google is limiting requests (wait a few minutes and try again).",
+            404: "Google could not find UniDrive's folder or a file in it. It may have been "
+                 "deleted on the Drive website. Press Refresh to sync, then try again.",
+            429: "Google is limiting requests. Wait a few minutes and try again.",
+        }.get(status)
+        if hint is None and status >= 500:
+            hint = "Google Drive had a temporary problem. Try again in a moment."
+        return (f"Google Drive error ({status}): {reason}." + (f" {hint}" if hint else ""))
     if isinstance(exc, (GoogleAuthError,)) or type(exc).__module__.startswith(
             ("oauthlib", "google_auth_oauthlib")):
         return "Google sign-in was cancelled, denied or timed out. Please try again."

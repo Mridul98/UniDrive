@@ -103,6 +103,10 @@ export function FilesView(): ReactNode {
         setUploads((u) => [...u, { id, name: f.name, loaded: 0, total: f.size }])
         const patch = (p: Partial<UploadItem>): void =>
           setUploads((u) => u.map((x) => (x.id === id ? { ...x, ...p } : x)))
+        const explain = (e: unknown): string => {
+          const msg = e instanceof Error ? e.message : String(e)
+          return `Couldn't upload "${f.name}" (${fmtBytes(f.size)}) to ${cwd}: ${msg}`
+        }
         const onStored = (stored: number, storedTotal: number): void => patch({ stored, storedTotal })
         try {
           await api.upload(f, cwd, targets, false, (loaded, total) => patch({ loaded, total }), undefined, onStored)
@@ -115,13 +119,13 @@ export function FilesView(): ReactNode {
                 await api.upload(f, cwd, targets, true, (loaded, total) => patch({ loaded, total }), undefined, onStored)
                 patch({ done: true })
               } catch (e2) {
-                patch({ error: e2 instanceof Error ? e2.message : String(e2), done: true })
+                patch({ error: explain(e2), done: true })
               }
             } else {
               patch({ error: 'Skipped (already exists)', done: true })
             }
           } else {
-            patch({ error: msg, done: true })
+            patch({ error: explain(e), done: true })
           }
         }
       }
