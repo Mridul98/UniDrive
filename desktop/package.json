@@ -1,7 +1,7 @@
 {
   "name": "unidrive-desktop",
   "productName": "UniDrive",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "UniDrive desktop app: many Google Drive accounts, one drive",
   "main": "out/main/index.js",
   "author": "UniDrive",
