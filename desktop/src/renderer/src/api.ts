@@ -60,6 +60,10 @@ export class Api {
     return this.req<LsResult>('GET', '/api/ls?path=' + encodeURIComponent(path))
   }
 
+  search(q: string): Promise<LsResult> {
+    return this.req<LsResult>('GET', '/api/search?q=' + encodeURIComponent(q))
+  }
+
   usage(): Promise<Usage> {
     return this.req<Usage>('GET', '/api/usage')
   }

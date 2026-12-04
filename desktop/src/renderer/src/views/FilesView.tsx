@@ -1,4 +1,5 @@
 import {
+  type MouseEvent as ReactMouseEvent,
   useCallback,
   useEffect,
   useRef,
@@ -18,6 +19,8 @@ type ModalState =
   | { kind: 'rename'; entry: Entry }
   | { kind: 'move'; entry: Entry }
   | { kind: 'delete'; entry: Entry }
+  | { kind: 'bulkDelete'; entries: Entry[] }
+  | { kind: 'bulkMove'; entries: Entry[] }
   | { kind: 'locations'; entry: Entry }
 
 let uploadSeq = 1
@@ -29,7 +32,18 @@ export function FilesView(): ReactNode {
   const [entries, setEntries] = useState<Entry[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [selected, setSelected] = useState<string | null>(null)
+  const [picked, setPicked] = useState<string[]>([])
+  const [anchor, setAnchor] = useState<string | null>(null)
+  const [query, setQuery] = useState('')
+  const [results, setResults] = useState<Entry[] | null>(null)
+  const [searching, setSearching] = useState(false)
+  const [tick, setTick] = useState(0) // bumped after changes so open search results refresh
+  // A single picked row is "the selection" for keyboard shortcuts; several are a bulk selection.
+  const selected = picked.length === 1 ? picked[0] : null
+  const setSelected = useCallback((p: string | null) => {
+    setPicked(p ? [p] : [])
+    setAnchor(p)
+  }, [])
   const [accounts, setAccounts] = useState<DriveInfo[]>([])
   const [targets, setTargets] = useState<string[]>([])
   const [showTargets, setShowTargets] = useState(false)
@@ -43,6 +57,7 @@ export function FilesView(): ReactNode {
       if (!api) return
       setLoading(true)
       setError(null)
+      setTick((t) => t + 1)
       try {
         const r = await api.ls(path)
         setEntries(sortEntries(r.entries))
@@ -59,6 +74,37 @@ export function FilesView(): ReactNode {
   useEffect(() => {
     void reload(cwd)
   }, [cwd, reload])
+
+  /* Search the whole drive by name as the person types. */
+  useEffect(() => {
+    const q = query.trim()
+    if (!api || !q) {
+      setResults(null)
+      setSearching(false)
+      return
+    }
+    setSearching(true)
+    let live = true
+    const timer = window.setTimeout(() => {
+      api
+        .search(q)
+        .then((r) => {
+          if (live) setResults(sortEntries(r.entries))
+        })
+        .catch((e) => {
+          if (live) toast(e instanceof Error ? e.message : 'Search failed', true)
+        })
+        .finally(() => {
+          if (live) setSearching(false)
+        })
+    }, 250)
+    return () => {
+      live = false
+      window.clearTimeout(timer)
+    }
+  }, [api, query, tick, toast])
+
+  const rows = query.trim() ? (results ?? []) : entries
 
   useEffect(() => {
     if (!api) return
@@ -185,8 +231,10 @@ export function FilesView(): ReactNode {
 
   const open = useCallback(
     (entry: Entry) => {
-      if (entry.is_dir) setCwd(entry.path)
-      else void download(entry)
+      if (entry.is_dir) {
+        setQuery('')
+        setCwd(entry.path)
+      } else void download(entry)
     },
     [download]
   )
@@ -197,6 +245,7 @@ export function FilesView(): ReactNode {
     async (entry: Entry) => {
       const items = [
         { id: 'open', label: entry.is_dir ? 'Open' : 'Download' },
+        ...(query.trim() ? [{ id: 'reveal', label: 'Show in folder' }] : []),
         { id: 'rename', label: 'Rename…' },
         { id: 'move', label: 'Move to…' },
         ...(entry.is_dir ? [] : [{ id: 'locations', label: 'Save to… (copies)' }]),
@@ -205,12 +254,29 @@ export function FilesView(): ReactNode {
       ]
       const clicked = await window.ud.contextMenu(items)
       if (clicked === 'open') open(entry)
-      else if (clicked === 'rename') setModal({ kind: 'rename', entry })
+      else if (clicked === 'reveal') {
+        setQuery('')
+        setCwd(parentOf(entry.path))
+        setSelected(entry.path)
+      } else if (clicked === 'rename') setModal({ kind: 'rename', entry })
       else if (clicked === 'move') setModal({ kind: 'move', entry })
       else if (clicked === 'locations') setModal({ kind: 'locations', entry })
       else if (clicked === 'delete') setModal({ kind: 'delete', entry })
     },
-    [open]
+    [open, query, setSelected]
+  )
+
+  const bulkMenu = useCallback(
+    async (items: Entry[]) => {
+      const clicked = await window.ud.contextMenu([
+        { id: 'move', label: `Move ${items.length} items to…` },
+        { id: 'sep', type: 'separator' as const },
+        { id: 'delete', label: `Delete ${items.length} items` }
+      ])
+      if (clicked === 'move') setModal({ kind: 'bulkMove', entries: items })
+      else if (clicked === 'delete') setModal({ kind: 'bulkDelete', entries: items })
+    },
+    []
   )
 
   const blankMenu = useCallback(async () => {
@@ -243,8 +309,18 @@ export function FilesView(): ReactNode {
       if (modal) return
       const target = e.target as HTMLElement
       if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') return
-      const sel = entries.find((x) => x.path === selected)
-      if (e.key === 'F5') {
+      const sel = rows.find((x) => x.path === selected)
+      const bulk = rows.filter((x) => picked.includes(x.path))
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') {
+        e.preventDefault()
+        setPicked(rows.map((x) => x.path))
+      } else if (e.key === 'Escape' && (picked.length > 0 || query)) {
+        setSelected(null)
+        setQuery('')
+      } else if (bulk.length > 1 && e.key === 'Delete') {
+        e.preventDefault()
+        setModal({ kind: 'bulkDelete', entries: bulk })
+      } else if (e.key === 'F5') {
         e.preventDefault()
         void syncNow()
       } else if (sel && e.key === 'Enter') {
@@ -263,7 +339,7 @@ export function FilesView(): ReactNode {
     }
     window.addEventListener('keydown', h)
     return () => window.removeEventListener('keydown', h)
-  }, [entries, selected, cwd, modal, open, syncNow])
+  }, [rows, picked, query, selected, cwd, modal, open, syncNow, setSelected])
 
   /* ---------------------------------------------------------------- dnd */
 
@@ -281,6 +357,31 @@ export function FilesView(): ReactNode {
     dragDepth.current = 0
     setDragging(false)
     void uploadFiles(Array.from(e.dataTransfer.files))
+  }
+
+  /* ----------------------------------------------------------- selection */
+
+  const toggleRow = (e: Entry): void => {
+    setPicked((cur) => (cur.includes(e.path) ? cur.filter((p) => p !== e.path) : [...cur, e.path]))
+    setAnchor(e.path)
+  }
+
+  /** Click = select just this row; Ctrl/Cmd+click toggles; Shift+click selects a range. */
+  const clickRow = (e: Entry, ev: ReactMouseEvent): void => {
+    if (ev.metaKey || ev.ctrlKey) {
+      toggleRow(e)
+    } else if (ev.shiftKey && anchor) {
+      const a = rows.findIndex((x) => x.path === anchor)
+      const b = rows.findIndex((x) => x.path === e.path)
+      if (a >= 0 && b >= 0) {
+        const [lo, hi] = a < b ? [a, b] : [b, a]
+        setPicked(rows.slice(lo, hi + 1).map((x) => x.path))
+        return
+      }
+      setSelected(e.path)
+    } else {
+      setSelected(e.path)
+    }
   }
 
   /* -------------------------------------------------------------- render */
@@ -326,6 +427,22 @@ export function FilesView(): ReactNode {
             )
           })}
         </nav>
+        <div className="search-box">
+          <Icon name="search" size={14} />
+          <input
+            className="search-input"
+            value={query}
+            placeholder="Search all files…"
+            aria-label="Search all files"
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => e.key === 'Escape' && setQuery('')}
+          />
+          {query && (
+            <button className="icon-btn" aria-label="Clear search" onClick={() => setQuery('')}>
+              <Icon name="x" size={13} />
+            </button>
+          )}
+        </div>
         <div className="toolbar-actions">
           <div className="save-to">
             <button
@@ -380,7 +497,15 @@ export function FilesView(): ReactNode {
         <div className="view-loading">
           <Spinner /> Loading…
         </div>
-      ) : entries.length === 0 ? (
+      ) : query.trim() && rows.length === 0 ? (
+        searching ? (
+          <div className="view-loading">
+            <Spinner /> Searching…
+          </div>
+        ) : (
+          <EmptyState icon="search" title="Nothing found" hint={<>No file or folder name contains “{query.trim()}”.</>} />
+        )
+      ) : rows.length === 0 ? (
         <EmptyState
           icon="files"
           title="This folder is empty"
@@ -391,6 +516,33 @@ export function FilesView(): ReactNode {
           }
         />
       ) : (
+        <>
+        {query.trim() && (
+          <div className="search-note">
+            {rows.length} result{rows.length === 1 ? '' : 's'} for “{query.trim()}” in the whole drive
+            {rows.length >= 200 ? ' (showing the first 200)' : ''}
+          </div>
+        )}
+        {picked.length > 1 && (
+          <div className="bulk-bar" role="toolbar" aria-label="Selected items">
+            <b>{picked.length} selected</b>
+            <button
+              className="btn"
+              onClick={() => setModal({ kind: 'bulkMove', entries: rows.filter((x) => picked.includes(x.path)) })}
+            >
+              <Icon name="move" size={14} /> Move to…
+            </button>
+            <button
+              className="btn danger"
+              onClick={() => setModal({ kind: 'bulkDelete', entries: rows.filter((x) => picked.includes(x.path)) })}
+            >
+              <Icon name="trash" size={14} /> Delete
+            </button>
+            <button className="btn" onClick={() => setSelected(null)}>
+              Clear
+            </button>
+          </div>
+        )}
         <table
           className="file-table"
           onContextMenu={(e) => {
@@ -400,6 +552,17 @@ export function FilesView(): ReactNode {
         >
           <thead>
             <tr>
+              <th className="col-check">
+                <input
+                  type="checkbox"
+                  aria-label="Select all"
+                  checked={rows.length > 0 && picked.length === rows.length}
+                  ref={(el) => {
+                    if (el) el.indeterminate = picked.length > 0 && picked.length < rows.length
+                  }}
+                  onChange={(ev) => setPicked(ev.target.checked ? rows.map((x) => x.path) : [])}
+                />
+              </th>
               <th className="col-name">Name</th>
               <th className="col-size">Size</th>
               <th className="col-mod">Modified</th>
@@ -408,24 +571,43 @@ export function FilesView(): ReactNode {
             </tr>
           </thead>
           <tbody>
-            {entries.map((e) => (
+            {rows.map((e) => (
               <tr
                 key={e.path}
-                className={selected === e.path ? 'sel' : undefined}
-                onClick={() => setSelected(e.path)}
+                className={picked.includes(e.path) ? 'sel' : undefined}
+                onClick={(ev) => clickRow(e, ev)}
                 onDoubleClick={() => open(e)}
                 onContextMenu={(ev) => {
                   ev.preventDefault()
                   ev.stopPropagation()
+                  if (picked.length > 1 && picked.includes(e.path)) {
+                    void bulkMenu(rows.filter((x) => picked.includes(x.path)))
+                    return
+                  }
                   setSelected(e.path)
                   void rowMenu(e)
                 }}
               >
+                <td className="col-check" onClick={(ev) => ev.stopPropagation()}>
+                  <input
+                    type="checkbox"
+                    aria-label={`Select ${e.name}`}
+                    checked={picked.includes(e.path)}
+                    onChange={() => toggleRow(e)}
+                  />
+                </td>
                 <td className="col-name">
                   <span className="name-cell">
                     {e.is_dir ? <Icon name="folder" size={17} className="dir-icon" /> : catDot(e.category)}
-                    <span className="fname" title={e.name}>
-                      {e.name}
+                    <span className="fname-wrap">
+                      <span className="fname" title={e.name}>
+                        {e.name}
+                      </span>
+                      {query.trim() && (
+                        <span className="fpath" title={parentOf(e.path)}>
+                          {parentOf(e.path) === '/' ? 'My drive' : parentOf(e.path)}
+                        </span>
+                      )}
                     </span>
                   </span>
                 </td>
@@ -434,12 +616,15 @@ export function FilesView(): ReactNode {
                 <td className="col-loc">
                   {!e.is_dir && e.copies.length > 0 && (
                     <span className="loc-chips">
-                      {e.copies.slice(0, 2).map((copy, i) => (
-                        <span className="chip loc" key={i}>
-                          {copy.map((id) => store.usage?.labels[id] ?? id.slice(0, 6)).join(' + ')}
-                        </span>
-                      ))}
-                      {e.copies.length > 2 && <span className="chip loc">+{e.copies.length - 2}</span>}
+                      {e.copies.map((copy, i) => {
+                        // The engine already reports the drives by their full account name (the email).
+                        const text = copy.join(' + ')
+                        return (
+                          <span className="chip loc" key={i} title={text}>
+                            {text}
+                          </span>
+                        )
+                      })}
                     </span>
                   )}
                 </td>
@@ -460,6 +645,7 @@ export function FilesView(): ReactNode {
             ))}
           </tbody>
         </table>
+        </>
       )}
 
       {dragging && (
@@ -545,7 +731,7 @@ export function FilesView(): ReactNode {
       {modal?.kind === 'move' && api && (
         <MoveModal
           api={api}
-          entry={modal.entry}
+          entries={[modal.entry]}
           onClose={() => setModal(null)}
           onMoved={() => {
             void reload(cwd)
@@ -553,6 +739,65 @@ export function FilesView(): ReactNode {
             toast('Moved')
           }}
         />
+      )}
+
+      {modal?.kind === 'bulkMove' && api && (
+        <MoveModal
+          api={api}
+          entries={modal.entries}
+          onClose={() => setModal(null)}
+          onMoved={() => {
+            setSelected(null)
+            void reload(cwd)
+            void refreshUsage()
+            toast(`Moved ${modal.entries.length} items`)
+          }}
+        />
+      )}
+
+      {modal?.kind === 'bulkDelete' && (
+        <Modal
+          title={`Delete ${modal.entries.length} items?`}
+          onClose={() => setModal(null)}
+          footer={
+            <>
+              <button className="btn" onClick={() => setModal(null)}>Cancel</button>
+              <button
+                className="btn danger solid"
+                onClick={async () => {
+                  if (!api) return
+                  const items = modal.entries
+                  setModal(null)
+                  let files = 0
+                  const failed: string[] = []
+                  for (const it of items) {
+                    try {
+                      files += (await api.remove(it.path, it.is_dir)).deleted_files
+                    } catch (err) {
+                      failed.push(`${it.name} (${err instanceof Error ? err.message : 'failed'})`)
+                    }
+                  }
+                  setSelected(null)
+                  void reload(cwd)
+                  void refreshUsage()
+                  if (failed.length)
+                    toast(`Deleted ${items.length - failed.length} of ${items.length}. Could not delete: ${failed.join('; ')}`, true)
+                  else toast(`Deleted ${items.length} items (${files} file${files === 1 ? '' : 's'}) from every drive`)
+                }}
+              >
+                Delete {modal.entries.length} items
+              </button>
+            </>
+          }
+        >
+          <p>These will be deleted from every drive in the pool, including extra copies. Folders are deleted with everything inside them.</p>
+          <ul className="modal-list">
+            {modal.entries.slice(0, 8).map((x) => (
+              <li key={x.path}>{x.name}</li>
+            ))}
+            {modal.entries.length > 8 && <li>…and {modal.entries.length - 8} more</li>}
+          </ul>
+        </Modal>
       )}
 
       {modal?.kind === 'locations' && api && (
@@ -643,15 +888,17 @@ function NameModal({
 
 function MoveModal({
   api,
-  entry,
+  entries,
   onClose,
   onMoved
 }: {
   api: Api
-  entry: Entry
+  entries: Entry[]
   onClose: () => void
   onMoved: () => void
 }): ReactNode {
+  const entry = entries[0]
+  const moving = new Set(entries.map((x) => x.path))
   const [dir, setDir] = useState(parentOf(entry.path))
   const [dirs, setDirs] = useState<Entry[]>([])
   const [busy, setBusy] = useState(false)
@@ -662,25 +909,39 @@ function MoveModal({
     void api
       .ls(dir)
       .then((r) => {
-        if (live) setDirs(r.entries.filter((e) => e.is_dir && e.path !== entry.path))
+        if (live) setDirs(r.entries.filter((e) => e.is_dir && !moving.has(e.path)))
       })
       .catch(() => undefined)
     return () => {
       live = false
     }
-  }, [dir, api, entry.path])
+  }, [dir, api]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const submit = async (): Promise<void> => {
     setBusy(true)
     setErr(null)
     try {
-      const dst = joinPath(dir, entry.name)
-      if (dst === entry.path) {
-        onClose()
+      const failed: string[] = []
+      let moved = 0
+      for (const it of entries) {
+        const dst = joinPath(dir, it.name)
+        if (dst === it.path) continue
+        if (dst === it.path || dst.startsWith(it.path + '/')) {
+          failed.push(`${it.name} (can't move a folder into itself)`)
+          continue
+        }
+        try {
+          await api.move(it.path, dst)
+          moved += 1
+        } catch (e) {
+          failed.push(`${it.name} (${e instanceof Error ? e.message : 'failed'})`)
+        }
+      }
+      if (moved > 0) onMoved()
+      if (failed.length) {
+        setErr(`Could not move: ${failed.join('; ')}`)
         return
       }
-      await api.move(entry.path, dst)
-      onMoved()
       onClose()
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
@@ -691,7 +952,7 @@ function MoveModal({
 
   return (
     <Modal
-      title={`Move "${entry.name}" to…`}
+      title={entries.length === 1 ? `Move "${entry.name}" to…` : `Move ${entries.length} items to…`}
       onClose={onClose}
       footer={
         <>

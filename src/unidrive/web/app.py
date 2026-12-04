@@ -404,6 +404,10 @@ def create_app(drive: UnifiedDrive, token: str | None = None,
         return {"path": paths.join(paths.split(path)),
                 "entries": [e.to_dict() for e in drive.ls(path)]}
 
+    @app.get("/api/search", dependencies=api)
+    def search(q: str = Query(max_length=100)):
+        return {"query": q, "entries": [e.to_dict() for e in drive.search(q)]}
+
     @app.get("/api/usage", dependencies=api)
     def usage():
         return drive.usage()
