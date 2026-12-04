@@ -25,6 +25,48 @@ type ModalState =
 
 let uploadSeq = 1
 
+/** A file to upload, with the folder (relative to where it was dropped) it sits in. */
+type Picked = { file: File; dir: string }
+
+/** Everything found in a drop: files with their folders, plus every folder (even empty ones). */
+type Dropped = { files: Picked[]; dirs: string[] }
+
+const readBatch = (r: FileSystemDirectoryReader): Promise<FileSystemEntry[]> =>
+  new Promise((res, rej) => r.readEntries(res, rej))
+
+async function walkEntry(entry: FileSystemEntry, dir: string, out: Dropped): Promise<void> {
+  if (entry.isFile) {
+    const file = await new Promise<File>((res, rej) =>
+      (entry as FileSystemFileEntry).file(res, rej)
+    )
+    out.files.push({ file, dir })
+    return
+  }
+  const sub = dir ? `${dir}/${entry.name}` : entry.name
+  out.dirs.push(sub)
+  const reader = (entry as FileSystemDirectoryEntry).createReader()
+  // readEntries returns at most ~100 items per call: keep asking until it is empty.
+  for (;;) {
+    const batch = await readBatch(reader)
+    if (batch.length === 0) break
+    for (const child of batch) await walkEntry(child, sub, out)
+  }
+}
+
+/** Turn a drop into files and folders. Must start synchronously inside the drop handler. */
+async function collectDropped(dt: DataTransfer): Promise<Dropped> {
+  const out: Dropped = { files: [], dirs: [] }
+  const entries = Array.from(dt.items)
+    .map((i) => (i.kind === 'file' ? i.webkitGetAsEntry() : null))
+    .filter((e): e is FileSystemEntry => e !== null)
+  if (entries.length === 0) {
+    for (const file of Array.from(dt.files)) out.files.push({ file, dir: '' })
+    return out
+  }
+  for (const e of entries) await walkEntry(e, '', out)
+  return out
+}
+
 export function FilesView(): ReactNode {
   const store = useStore()
   const { api, toast, setJob, refreshUsage, filesTarget, bindMenuAction, setUploads } = store
@@ -142,27 +184,49 @@ export function FilesView(): ReactNode {
   /* ------------------------------------------------------------ uploads */
 
   const uploadFiles = useCallback(
-    async (files: File[]) => {
-      if (!api || files.length === 0) return
-      for (const f of files) {
+    async (picked: Picked[], dirs: string[] = []) => {
+      if (!api || (picked.length === 0 && dirs.length === 0)) return
+      // Recreate dropped folders first (parents before children). One that already exists is fine.
+      const wanted = new Set<string>(dirs)
+      for (const p of picked) {
+        const parts = p.dir ? p.dir.split('/') : []
+        for (let i = 1; i <= parts.length; i++) wanted.add(parts.slice(0, i).join('/'))
+      }
+      const failedDirs = new Set<string>()
+      for (const d of Array.from(wanted).sort((a, b) => a.split('/').length - b.split('/').length)) {
+        try {
+          await api.mkdir(joinPath(cwd, d))
+        } catch (e) {
+          if (!(e instanceof ApiError && /already exists/i.test(e.message))) {
+            failedDirs.add(d)
+            toast(`Couldn't create folder "${d}": ${e instanceof Error ? e.message : String(e)}`, true)
+          }
+        }
+      }
+      for (const { file: f, dir: sub } of picked) {
+        if ([...failedDirs].some((d) => sub === d || sub.startsWith(d + '/'))) continue
+        const target = sub ? joinPath(cwd, sub) : cwd
         const id = uploadSeq++
-        setUploads((u) => [...u, { id, name: f.name, loaded: 0, total: f.size }])
+        setUploads((u) => [
+          ...u,
+          { id, name: sub ? `${sub}/${f.name}` : f.name, loaded: 0, total: f.size }
+        ])
         const patch = (p: Partial<UploadItem>): void =>
           setUploads((u) => u.map((x) => (x.id === id ? { ...x, ...p } : x)))
         const explain = (e: unknown): string => {
           const msg = e instanceof Error ? e.message : String(e)
-          return `Couldn't upload "${f.name}" (${fmtBytes(f.size)}) to ${cwd}: ${msg}`
+          return `Couldn't upload "${f.name}" (${fmtBytes(f.size)}) to ${target}: ${msg}`
         }
         const onStored = (stored: number, storedTotal: number): void => patch({ stored, storedTotal })
         try {
-          await api.upload(f, cwd, targets, false, (loaded, total) => patch({ loaded, total }), undefined, onStored)
+          await api.upload(f, target, targets, false, (loaded, total) => patch({ loaded, total }), undefined, onStored)
           patch({ done: true })
         } catch (e) {
           const msg = e instanceof Error ? e.message : String(e)
           if (e instanceof ApiError && /already exists/i.test(msg)) {
             if (window.confirm(`"${f.name}" already exists here. Replace it?`)) {
               try {
-                await api.upload(f, cwd, targets, true, (loaded, total) => patch({ loaded, total }), undefined, onStored)
+                await api.upload(f, target, targets, true, (loaded, total) => patch({ loaded, total }), undefined, onStored)
                 patch({ done: true })
               } catch (e2) {
                 patch({ error: explain(e2), done: true })
@@ -181,7 +245,7 @@ export function FilesView(): ReactNode {
       void reload(cwd)
       void refreshUsage()
     },
-    [api, cwd, targets, reload, refreshUsage, setUploads]
+    [api, cwd, targets, reload, refreshUsage, setUploads, toast]
   )
 
   /** Refresh = pick up other computers' changes from the drives, then reload the list. */
@@ -454,7 +518,13 @@ export function FilesView(): ReactNode {
     e.preventDefault()
     dragDepth.current = 0
     setDragging(false)
-    void uploadFiles(Array.from(e.dataTransfer.files))
+    const dt = e.dataTransfer
+    // Folders are only readable while the drop event is being handled, so start right away.
+    void collectDropped(dt)
+      .then((d) => uploadFiles(d.files, d.dirs))
+      .catch((err) =>
+        toast(`Couldn't read what you dropped: ${err instanceof Error ? err.message : String(err)}`, true)
+      )
   }
 
   /* ----------------------------------------------------------- selection */
@@ -503,7 +573,7 @@ export function FilesView(): ReactNode {
         onChange={(e) => {
           const files = Array.from(e.target.files ?? [])
           e.target.value = ''
-          void uploadFiles(files)
+          void uploadFiles(files.map((file) => ({ file, dir: '' })))
         }}
       />
 
