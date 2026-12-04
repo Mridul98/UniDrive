@@ -7,7 +7,9 @@ itself, never the rest of the user's Drive.
 from __future__ import annotations
 
 import json
+import logging
 import re
+import time
 import uuid
 from pathlib import Path
 from typing import BinaryIO, Iterator
@@ -20,11 +22,12 @@ from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaIoBaseDownload, MediaIoBaseUpload
 
-from ..errors import AuthExpired, ConfigError
+from ..errors import AuthExpired, ConfigError, UniDriveError
 from .base import Quota, RemoteObject
 
 SCOPES = ["https://www.googleapis.com/auth/drive.file"]
 APP_FOLDER_NAME = "UniDrive storage (managed - do not edit)"
+log = logging.getLogger("unidrive")
 _TRANSFER_CHUNK = 8 * 1024 * 1024
 _RETRIES = 5
 # Drive ids are URL-safe base64-ish; validated before being placed in a query string.
@@ -265,9 +268,34 @@ def find_or_create_app_folder(creds: Credentials) -> str:
 
 
 class GDriveBackend:
-    def __init__(self, creds: Credentials, folder_id: str):
+    def __init__(self, creds: Credentials, folder_id: str, on_folder_change=None):
         self.creds = creds
         self.folder_id = _check_id(folder_id)
+        self._on_folder_change = on_folder_change  # called with the new id if we recreate it
+        self._folder_ok_until = 0.0
+
+    def _ensure_folder(self, force: bool = False) -> None:
+        """If UniDrive's folder was deleted or trashed (e.g. from the Drive website), make a
+        fresh one so new files have somewhere to go. Checked at most once a minute."""
+        now = time.monotonic()
+        if not force and now < self._folder_ok_until:
+            return
+        gone = force
+        if not gone:
+            try:
+                info = _service(self.creds).files().get(
+                    fileId=self.folder_id, fields="id,trashed").execute(num_retries=_RETRIES)
+                gone = bool(info.get("trashed"))
+            except HttpError as exc:
+                if exc.resp.status != 404:
+                    raise
+                gone = True
+        if gone:
+            log.warning("UniDrive's folder is missing on this Google account; recreating it")
+            self.folder_id = find_or_create_app_folder(self.creds)
+            if self._on_folder_change:
+                self._on_folder_change(self.folder_id)
+        self._folder_ok_until = now + 60
 
     def quota(self) -> Quota:
         about = _service(self.creds).about().get(fields="storageQuota").execute()
@@ -277,15 +305,25 @@ class GDriveBackend:
 
     def upload(self, stream: BinaryIO, size: int, properties: dict[str, str],
                description: str) -> str:
-        body = {"name": uuid.uuid4().hex, "parents": [self.folder_id],
-                "appProperties": properties, "description": description}
-        media = MediaIoBaseUpload(stream, mimetype="application/octet-stream",
-                                  chunksize=_TRANSFER_CHUNK, resumable=True)
-        req = _service(self.creds).files().create(body=body, media_body=media, fields="id")
-        resp = None
-        while resp is None:
-            _, resp = req.next_chunk(num_retries=_RETRIES)
-        return _check_id(resp["id"])
+        self._ensure_folder()
+        for attempt in (0, 1):
+            body = {"name": uuid.uuid4().hex, "parents": [self.folder_id],
+                    "appProperties": properties, "description": description}
+            media = MediaIoBaseUpload(stream, mimetype="application/octet-stream",
+                                      chunksize=_TRANSFER_CHUNK, resumable=True)
+            req = _service(self.creds).files().create(body=body, media_body=media, fields="id")
+            try:
+                resp = None
+                while resp is None:
+                    _, resp = req.next_chunk(num_retries=_RETRIES)
+                return _check_id(resp["id"])
+            except HttpError as exc:
+                # The folder vanished after our check: recreate it and try once more.
+                if exc.resp.status != 404 or attempt:
+                    raise
+                self._ensure_folder(force=True)
+                stream.seek(0)
+        raise UniDriveError("Could not upload to Google Drive.")  # not reached
 
     def download(self, remote_id: str, out: BinaryIO) -> None:
         req = _service(self.creds).files().get_media(fileId=_check_id(remote_id))

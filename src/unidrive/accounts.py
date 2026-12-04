@@ -65,7 +65,17 @@ class AccountRegistry:
                 blob = db.execute("SELECT secret FROM accounts WHERE id = ?",
                                   (acct.id,)).fetchone()["secret"]
             creds = gdrive.credentials_from_json(secrets.decrypt(blob))
-            return gdrive.GDriveBackend(creds, acct.settings["folder_id"])
+            def remember(folder_id: str, acct_id: str = acct.id) -> None:
+                # UniDrive's folder was recreated (it was deleted on the Drive website).
+                with self.catalog.connect() as db:
+                    row = db.execute("SELECT settings FROM accounts WHERE id = ?",
+                                     (acct_id,)).fetchone()
+                    if row:
+                        db.execute("UPDATE accounts SET settings = ? WHERE id = ?", (
+                            json.dumps({**json.loads(row["settings"]), "folder_id": folder_id}),
+                            acct_id))
+
+            return gdrive.GDriveBackend(creds, acct.settings["folder_id"], remember)
         raise UniDriveError(f"Unknown account kind '{acct.kind}'.")
 
     # ---- mutations ---------------------------------------------------------
