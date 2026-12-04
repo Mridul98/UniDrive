@@ -262,13 +262,30 @@ export class Api {
       }
       xhr.onerror = () => {
         stopPolling()
-        reject(
-          new ApiError(
-            'Lost contact with the UniDrive engine on this computer. It may have stopped or ' +
-              'restarted, or the computer went to sleep during a long upload. Check that the ' +
-              'engine is running, then try again.'
+        // A network error does not always mean the engine is down: the browser also raises it when
+        // the file itself can't be read (moved, deleted, a folder, locked by another program).
+        // Ask the engine, so the message points at the real problem.
+        fetch(this.url('/api/transfers'), { headers: { 'X-UniDrive-Token': this.token } })
+          .then((r) => {
+            if (r.status === 401 || r.status === 403) throw new Error('auth')
+            reject(
+              new ApiError(
+                'The upload failed before the file reached UniDrive, but the engine is running. ' +
+                  'The file may have been moved, deleted or be in use by another program, or it ' +
+                  'may be a folder or a cloud-only file that is not downloaded to this computer. ' +
+                  'Check that it still opens normally, then try again.'
+              )
+            )
+          })
+          .catch(() =>
+            reject(
+              new ApiError(
+                'Lost contact with the UniDrive engine on this computer. It may have stopped or ' +
+                  'restarted, or the computer went to sleep during a long upload. Restart ' +
+                  'UniDrive, then try again.'
+              )
+            )
           )
-        )
       }
       xhr.onabort = () => {
         stopPolling()
