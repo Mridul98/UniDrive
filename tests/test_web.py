@@ -254,3 +254,22 @@ def test_download_progress_reaches_total(client):
     assert client.get(f"/api/download/progress?id={did}", headers=H).json() == {
         "sent": len(body), "total": len(body)}
     assert client.get("/api/download?path=/big.bin&download_id=bad", headers=H).status_code == 422
+
+
+def test_cancel_stops_upload_and_leaves_nothing_behind(tmp_path):
+    from unidrive.errors import Cancelled
+    s = Settings(home=tmp_path / "home", reserve_bytes=0, max_upload_bytes=4 * 1024 * 1024)
+    d = UnifiedDrive(s)
+    d.accounts.add_local("a", 2 * 1024 * 1024)
+    d.request_cancel()
+    import io
+    import pytest
+    with pytest.raises(Cancelled):
+        d.put("/x.bin", io.BytesIO(b"z" * 300_000), 300_000)
+    assert d.ls("/") == []
+    drive_dir = s.local_drives_dir
+    assert not [p for p in drive_dir.rglob("*") if p.is_file()]
+
+
+def test_transfers_endpoint_counts_active_transfers(client):
+    assert client.get("/api/transfers", headers=H).json() == {"active": 0}

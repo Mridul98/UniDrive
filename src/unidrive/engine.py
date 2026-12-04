@@ -30,7 +30,7 @@ from .accounts import AccountRegistry
 from .catalog import ROOT_ID, Catalog, Chunk, Node
 from .categories import category_for, mime_for
 from .config import Settings
-from .errors import (AlreadyExists, AuthExpired, DirectoryNotEmpty, IntegrityError, InsufficientSpace,
+from .errors import (AlreadyExists, AuthExpired, Cancelled, DirectoryNotEmpty, IntegrityError, InsufficientSpace,
                      InvalidPath, IsADirectory, NoAccounts, NotADirectory, NotFound,
                      UniDriveError)
 
@@ -127,6 +127,7 @@ def _maintenance(fn):
 
 _NODE_ID_CHARS = frozenset("0123456789abcdef")
 _DEFER_SECONDS = 300      # wait this long before treating a same-path clash as a real conflict
+_ABANDONED_SECONDS = 24 * 3600   # an unfinished upload older than this is considered abandoned
 _PRUNE_GUARD = 20         # never drop this many files (and over half) from one drive in one sync
 
 
@@ -137,6 +138,7 @@ class UnifiedDrive:
         self.catalog = Catalog(settings.db_path)
         self.accounts = AccountRegistry(self.catalog, settings)
         self._plan_lock = threading.Lock()
+        self._cancel = threading.Event()   # set when the app is closing: transfers stop
         self._inflight: dict[str, int] = defaultdict(int)  # bytes reserved by running uploads
         # Bookkeeping so sync() never races a local write (see sync()).
         self._guard = threading.Lock()
@@ -226,6 +228,27 @@ class UnifiedDrive:
                 self.catalog.queue_orphan(c.account_id, c.remote_id)
 
     # ---------------------------------------------------------------- placement
+    def request_cancel(self) -> None:
+        """Stop every running upload and download (the app is closing). Uploads remove the
+        pieces they had already stored, the same cleanup as for any failed upload."""
+        self._cancel.set()
+
+    def _check_cancel(self) -> None:
+        if self._cancel.is_set():
+            raise Cancelled("The transfer was cancelled because UniDrive is closing.")
+
+    def cleanup_temp(self) -> int:
+        """Delete half-finished download files left behind by an earlier run."""
+        n = 0
+        for p in self.settings.home.glob("dl-*"):
+            try:
+                if p.is_file():
+                    p.unlink()
+                    n += 1
+            except OSError:
+                log.warning("Could not remove leftover %s", p.name)
+        return n
+
     def _free_space(self) -> dict[str, float]:
         accts = self.accounts.list(enabled_only=True)
         if not accts:
@@ -312,13 +335,20 @@ class UnifiedDrive:
                 piece = hashlib.sha256()
                 sl = FileSlice(src, off, length)
                 while buf := sl.read(_HASH_BUF):
+                    self._check_cancel()
                     piece.update(buf)
                     whole.update(buf)
                 sha = piece.hexdigest()
-                if progress is not None:
-                    # Bytes handed to the drive so far (never goes backwards on a retry).
-                    base = copy * size + off
-                    sl.watch = lambda pos, base=base: progress(base + pos)
+                # Called as the drive reads the piece: stop if the app is closing, and report
+                # the bytes handed over so far (never going backwards on a retry).
+                base = copy * size + off
+
+                def watch(pos: int, base: int = base) -> None:
+                    self._check_cancel()
+                    if progress is not None:
+                        progress(base + pos)
+
+                sl.watch = watch
                 # Pieces and their recovery metadata are encrypted: the account holding
                 # them may belong to another member of the pool.
                 props = {"ud_node": node_id, "ud_copy": str(copy), "ud_off": str(off),
@@ -351,7 +381,7 @@ class UnifiedDrive:
                     "len": int(props["ud_len"]), "sha": str(desc.get("sha") or props["ud_sha"]),
                     "enc": 1 if props.get("ud_enc") == "1" else 0,
                     "pts": float(desc.get("pts") or 0.0),
-                    "aid": aid, "rid": obj.remote_id}
+                    "aid": aid, "rid": obj.remote_id, "created": obj.created}
         except (ValueError, KeyError, TypeError, UniDriveError):
             return None
 
@@ -416,6 +446,8 @@ class UnifiedDrive:
             try:
                 self._download_copy(chunks, out, entry.path, node.size, progress)
                 return entry
+            except Cancelled:
+                raise
             except Exception as exc:
                 last_error = exc
                 log.warning("A copy of %s failed; trying another copy if available", entry.path,
@@ -433,8 +465,12 @@ class UnifiedDrive:
         master = secrets.master_key() if any(c.enc for c in chunks) else b""
         for c in chunks:
             base = total
-            w = _HashingWriter(out, None if progress is None
-                               else (lambda n, base=base: progress(min(base + n, size), size)))
+            def on_write(n: int, base: int = base) -> None:
+                self._check_cancel()
+                if progress is not None:
+                    progress(min(base + n, size), size)
+
+            w = _HashingWriter(out, on_write)
             if c.enc:
                 dw = crypto.DecryptingWriter(w, master)
                 self.accounts.backend(c.account_id).download(c.remote_id, dw)
@@ -1209,8 +1245,9 @@ class UnifiedDrive:
                 groups, listed, unreachable, unreadable, manifests = self._scan_all(progress)
         res = {"accounts": accounts_changed, "added": 0, "removed": 0, "moved": 0, "copies_added": 0, "deferred": 0,
                "unreachable": unreachable, "unreadable": unreadable, "suspicious": [],
-               "skipped": None}
+               "skipped": None, "cleaned": 0}
         stale_push: list[tuple[str, str, str]] = []   # (account id, remote id, description)
+        leftovers: list[tuple[str, str]] = []         # pieces of uploads that never finished
         master = secrets.master_key()
         labels = self._labels()
 
@@ -1274,6 +1311,11 @@ class UnifiedDrive:
                     node = self.catalog.get(db, nid)
                     try:
                         if node is None:
+                            if not complete and items and all(
+                                    m["created"] and time.time() - m["created"] > _ABANDONED_SECONDS
+                                    for m in items):
+                                # An upload that was cut short long ago and never finished.
+                                leftovers.extend((m["aid"], m["rid"]) for m in items)
                             if not complete or not parts:
                                 continue
                             taken = self._resolve(db, parts) is not None
@@ -1318,6 +1360,16 @@ class UnifiedDrive:
                                                                node.path_ts)))
                     except UniDriveError:
                         log.warning("Sync: could not apply a change for %s", nid, exc_info=True)
+
+        # Free the space taken by uploads that were interrupted long ago (best effort).
+        cleaned = 0
+        for aid, rid in leftovers:
+            try:
+                self.accounts.backend(aid).delete(rid)
+                cleaned += 1
+            except Exception:
+                log.warning("Sync: could not remove a leftover piece", exc_info=True)
+        res["cleaned"] = cleaned
 
         # A local rename that never reached the drives: push it (best effort, no lock held).
         for aid, rid, desc in stale_push:

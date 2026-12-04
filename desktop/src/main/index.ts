@@ -6,6 +6,7 @@ import {
   nativeImage,
   nativeTheme,
   net,
+  dialog,
   protocol,
   shell
 } from 'electron'
@@ -21,6 +22,8 @@ const backend = new BackendManager()
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
 let quitting = false
+let quitConfirmed = false
+let confirmingQuit = false
 
 const getWindow = (): BrowserWindow | null => win
 
@@ -110,10 +113,7 @@ function createTray(): void {
       { type: 'separator' },
       {
         label: 'Quit',
-        click: () => {
-          quitting = true
-          app.quit()
-        }
+        click: () => app.quit()
       }
     ])
   )
@@ -155,7 +155,52 @@ if (!gotLock) {
     })
   })
 
+  /** Returns true if it is fine to quit now, after asking when transfers are running. */
+  const confirmQuit = async (): Promise<boolean> => {
+    const active = await backend.activeTransfers()
+    if (active === 0) return true
+    const parent = win && !win.isDestroyed() ? win : undefined
+    const options = {
+      type: 'question' as const,
+      title: 'UniDrive',
+      message: `${active} transfer${active === 1 ? ' is' : 's are'} still running`,
+      detail:
+        'If you quit now they are cancelled: unfinished uploads are removed from your drives ' +
+        'and you will need to upload those files again. You can also let UniDrive keep ' +
+        'running in the background until they finish.',
+      buttons: ['Keep running in background', 'Cancel transfers and quit', 'Stay'],
+      defaultId: 0,
+      cancelId: 2,
+      noLink: true
+    }
+    const { response } = parent
+      ? await dialog.showMessageBox(parent, options)
+      : await dialog.showMessageBox(options)
+    if (response === 1) return true
+    if (response === 0) {
+      // Hide the window (it can be reopened from the tray icon); the engine carries on.
+      if (win && !win.isDestroyed()) win.hide()
+    }
+    return false
+  }
+
   app.on('before-quit', (e) => {
+    if (!quitConfirmed) {
+      e.preventDefault()
+      if (confirmingQuit) return
+      confirmingQuit = true
+      void confirmQuit()
+        .then((go) => {
+          if (go) {
+            quitConfirmed = true
+            app.quit()
+          }
+        })
+        .finally(() => {
+          confirmingQuit = false
+        })
+      return
+    }
     if (quitting && !backend.getInfo()) return
     quitting = true
     e.preventDefault()

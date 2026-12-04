@@ -35,6 +35,22 @@ export class BackendManager {
     return () => this.listeners.delete(listener)
   }
 
+  /** How many uploads/downloads the engine is running right now (0 if it can't be asked). */
+  async activeTransfers(): Promise<number> {
+    const info = this.info
+    if (!info) return 0
+    try {
+      const res = await fetch(`${info.url}api/transfers`, {
+        headers: { 'X-UniDrive-Token': info.token },
+        signal: AbortSignal.timeout(1500)
+      })
+      const j = (await res.json()) as { active?: number }
+      return typeof j.active === 'number' ? j.active : 0
+    } catch {
+      return 0
+    }
+  }
+
   getInfo(): BackendInfo | null {
     return this.info
   }
@@ -180,7 +196,8 @@ export class BackendManager {
         /* not up or already gone: fall through to kill */
       }
       const exited = await new Promise<boolean>((res) => {
-        const t = setTimeout(() => res(false), 4000)
+        // Running transfers stop and remove their partial uploads first, which takes a moment.
+        const t = setTimeout(() => res(false), 15000)
         proc.once('exit', () => {
           clearTimeout(t)
           res(true)
