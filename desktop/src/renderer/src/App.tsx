@@ -133,7 +133,9 @@ function UploadQueue(): ReactNode {
           <span className="uq-status">
             {u.error
               ? u.error
-              : u.done
+              : u.queued
+                ? 'Waiting…'
+                : u.done
                 ? u.kind === 'download'
                   ? 'Saved'
                   : 'Done'
