@@ -10,6 +10,12 @@ on:
         description: "Existing release to attach the installer to (blank = just keep it as a build artifact)"
         required: false
         default: ""
+  workflow_call:
+    inputs:
+      release_tag:
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: write

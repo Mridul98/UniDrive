@@ -273,6 +273,15 @@ building to ship a built-in Google client. Installers are unsigned; signing need
 Developer account (macOS) or a code-signing certificate (Windows). Publish installers with
 `gh release create` rather than committing them (they are over GitHub's 100 MB file limit).
 
+### Releasing a new version
+
+1. Change the `version` in `desktop/package.json` (for example `cd desktop && npm version minor --no-git-tag-version`), commit it and merge it to `main`.
+2. GitHub then publishes a release tagged `v<version>` automatically and attaches the Windows
+   and macOS installers (the **Release** workflow). Nothing happens if that tag already exists.
+3. Installed apps check GitHub for a newer release shortly after start and once a day, and show
+   an **Update available** banner with a download link. **Settings → Check for updates** does it
+   on demand. Users install the new version over the old one; updates are not automatic.
+
 ### Settings
 
 | Variable | Default | Meaning |

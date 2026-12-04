@@ -267,6 +267,25 @@ function PairingRequests(): ReactNode {
 }
 
 /** Reminds people to keep a copy of the key: without it a lost computer means lost files. */
+function UpdateBanner(): ReactNode {
+  const { update, dismissUpdate } = useStore()
+  if (!update) return null
+  return (
+    <div className="job-banner">
+      <Icon name="download" size={16} />
+      <span className="job-text">
+        UniDrive {update.latest} is available (you have {update.current}).
+      </span>
+      <a className="btn primary" href={update.url} target="_blank" rel="noreferrer">
+        Download
+      </a>
+      <button className="btn" onClick={dismissUpdate}>
+        Not now
+      </button>
+    </div>
+  )
+}
+
 function BackupNudge(): ReactNode {
   const { api, usage, go } = useStore()
   const [needed, setNeeded] = useState(false)
@@ -351,6 +370,7 @@ function Shell(): ReactNode {
       <Sidebar />
       <main className="content">
         <JobBanner />
+        <UpdateBanner />
         <PairingRequests />
         <BackupNudge />
         {view === 'files' && <FilesView />}

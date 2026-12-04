@@ -27,6 +27,12 @@ export interface JobBanner {
   jobId: string | null
 }
 
+export interface UpdateNotice {
+  current: string
+  latest: string
+  url: string
+}
+
 export interface UploadItem {
   id: number
   name: string
@@ -56,6 +62,11 @@ interface Store {
   /** Upload queue lives here so progress survives switching tabs. */
   uploads: UploadItem[]
   setUploads: Dispatch<SetStateAction<UploadItem[]>>
+  /** A newer release than the one installed, if the person hasn't dismissed it. */
+  update: UpdateNotice | null
+  dismissUpdate: () => void
+  /** Ask GitHub now. Resolves with a short message for the person. */
+  checkUpdate: () => Promise<string>
   usage: Usage | null
   refreshUsage: () => Promise<void>
   /** Views register handlers for native-menu actions (files:upload, …). */
@@ -78,6 +89,7 @@ export function StoreProvider({ children }: { children: ReactNode }): ReactNode 
   const [job, setJob] = useState<JobBanner | null>(null)
   const [uploads, setUploads] = useState<UploadItem[]>([])
   const [usage, setUsage] = useState<Usage | null>(null)
+  const [update, setUpdate] = useState<UpdateNotice | null>(null)
   const menuHandlers = useRef(new Map<string, () => void>())
 
   const toast = useCallback((msg: string, err = false) => {
@@ -105,6 +117,46 @@ export function StoreProvider({ children }: { children: ReactNode }): ReactNode 
     const off = window.ud.onBackendState(apply)
     return off
   }, [])
+
+  const checkUpdate = useCallback(async (): Promise<string> => {
+    const r = await window.ud.checkForUpdate()
+    if (!r.ok) return `Couldn't check for updates (${r.error}).`
+    let dismissed: string | null = null
+    try {
+      dismissed = localStorage.getItem('ud-dismissed-update')
+    } catch {
+      /* no storage: the banner simply shows again */
+    }
+    if (r.info.available) {
+      setUpdate(dismissed === r.info.latest ? null : r.info)
+      return `UniDrive ${r.info.latest} is available (you have ${r.info.current}).`
+    }
+    setUpdate(null)
+    return `You're up to date (${r.info.current}).`
+  }, [])
+
+  const dismissUpdate = useCallback(() => {
+    setUpdate((u) => {
+      if (u) {
+        try {
+          localStorage.setItem('ud-dismissed-update', u.latest)
+        } catch {
+          /* ignore */
+        }
+      }
+      return null
+    })
+  }, [])
+
+  // Look for a new version shortly after start, then once a day.
+  useEffect(() => {
+    const first = window.setTimeout(() => void checkUpdate(), 8000)
+    const daily = window.setInterval(() => void checkUpdate(), 24 * 60 * 60 * 1000)
+    return () => {
+      window.clearTimeout(first)
+      window.clearInterval(daily)
+    }
+  }, [checkUpdate])
 
   const refreshUsage = useCallback(async () => {
     if (!api) return
@@ -167,6 +219,9 @@ export function StoreProvider({ children }: { children: ReactNode }): ReactNode 
       setJob,
       uploads,
       setUploads,
+      update,
+      dismissUpdate,
+      checkUpdate,
       usage,
       refreshUsage,
       bindMenuAction
@@ -183,6 +238,9 @@ export function StoreProvider({ children }: { children: ReactNode }): ReactNode 
       dismissToast,
       job,
       uploads,
+      update,
+      dismissUpdate,
+      checkUpdate,
       usage,
       refreshUsage,
       bindMenuAction

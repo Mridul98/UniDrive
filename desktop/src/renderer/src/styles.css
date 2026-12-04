@@ -440,3 +440,4 @@ p { margin: 6px 0; }
 .fpath { font-size: 11px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .col-loc { width: auto; min-width: 260px; }
 .chip.loc { white-space: normal; overflow-wrap: anywhere; }
+.about-update { margin-top: 10px; }
