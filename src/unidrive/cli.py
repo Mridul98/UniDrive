@@ -315,6 +315,7 @@ def serve(port: int = typer.Option(8765, min=0, max=65535, help=(
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     drive = _drive(pool_manifest=not hosted)  # a shared server never shares sign-ins
+    drive.cleanup_temp()  # half-finished downloads from an earlier run
     if not hosted:
         import json
         import secrets as pysecrets

@@ -23,6 +23,7 @@ class RemoteObject:
     size: int
     properties: dict[str, str] = field(default_factory=dict)
     description: str = ""
+    created: float = 0.0  # when it was stored (epoch seconds); 0 if unknown
 
 
 class StorageBackend(Protocol):

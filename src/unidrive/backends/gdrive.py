@@ -215,6 +215,17 @@ def authorize(client_secret_path: Path, login_hint: str | None = None,
         local_server.server_close()
 
 
+def _parse_time(value: str | None) -> float:
+    """Google's RFC 3339 timestamp as epoch seconds (0 if missing or odd)."""
+    if not value:
+        return 0.0
+    try:
+        from datetime import datetime
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0.0
+
+
 def describe_error(exc: BaseException) -> str | None:
     """A short, user-facing explanation for Google API / sign-in failures (else None)."""
     if isinstance(exc, HttpError):
@@ -371,11 +382,12 @@ class GDriveBackend:
         while True:
             resp = svc.files().list(
                 q=q, pageSize=1000, pageToken=token, spaces="drive",
-                fields="nextPageToken, files(id, size, appProperties, description)",
+                fields="nextPageToken, files(id, size, appProperties, description, createdTime)",
             ).execute(num_retries=_RETRIES)
             for f in resp.get("files", []):
                 yield RemoteObject(f["id"], int(f.get("size", 0)),
-                                   f.get("appProperties", {}), f.get("description", ""))
+                                   f.get("appProperties", {}), f.get("description", ""),
+                                   _parse_time(f.get("createdTime")))
             token = resp.get("nextPageToken")
             if not token:
                 return

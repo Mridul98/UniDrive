@@ -39,9 +39,13 @@ class LocalBackend:
                description: str) -> str:
         remote_id = uuid.uuid4().hex
         path = self._path(remote_id)
-        with open(path, "xb") as f:
-            os.chmod(path, 0o600)
-            shutil.copyfileobj(stream, f, 1024 * 1024)
+        try:
+            with open(path, "xb") as f:
+                os.chmod(path, 0o600)
+                shutil.copyfileobj(stream, f, 1024 * 1024)
+        except BaseException:
+            path.unlink(missing_ok=True)  # never leave a half-written piece behind
+            raise
         meta = path.with_suffix(".meta")
         meta.write_text(json.dumps({"properties": properties, "description": description}))
         return remote_id
@@ -68,4 +72,6 @@ class LocalBackend:
                 props = meta.get("properties", {})
                 if only and any(props.get(k) != v for k, v in only.items()):
                     continue
-                yield RemoteObject(p.name, p.stat().st_size, props, meta.get("description", ""))
+                st = p.stat()
+                yield RemoteObject(p.name, st.st_size, props, meta.get("description", ""),
+                                   st.st_mtime)

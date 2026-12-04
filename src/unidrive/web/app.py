@@ -27,6 +27,7 @@ import secrets
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
 from collections import defaultdict, deque
 from dataclasses import dataclass
 from importlib.resources import files
@@ -171,6 +172,18 @@ def create_app(drive: UnifiedDrive, token: str | None = None,
     jobs = JobManager()
     upload_progress: dict[str, dict] = {}  # upload id -> {sent, total, at}
     upload_lock = threading.Lock()
+
+    transfers = {"active": 0}  # uploads/downloads running right now
+
+    @contextmanager
+    def transfer():
+        with upload_lock:
+            transfers["active"] += 1
+        try:
+            yield
+        finally:
+            with upload_lock:
+                transfers["active"] -= 1
 
     def reporter(transfer_id: str):
         """A progress callback that records bytes moved for a client-chosen transfer id."""
@@ -468,8 +481,14 @@ def create_app(drive: UnifiedDrive, token: str | None = None,
         if upload_id and not re.fullmatch(_UPLOAD_ID, upload_id):
             raise InvalidPath("Invalid upload id.")
 
-        return drive.put(dest, f, size, overwrite=overwrite, targets=ids or None,
-                         progress=reporter(upload_id)).to_dict()
+        with transfer():
+            return drive.put(dest, f, size, overwrite=overwrite, targets=ids or None,
+                             progress=reporter(upload_id)).to_dict()
+
+    @app.get("/api/transfers", dependencies=api)
+    def active_transfers():
+        with upload_lock:
+            return {"active": transfers["active"]}
 
     @app.get("/api/upload/progress", dependencies=api)
     @app.get("/api/download/progress", dependencies=api)
@@ -484,7 +503,7 @@ def create_app(drive: UnifiedDrive, token: str | None = None,
             raise InvalidPath("Path is too long.")
         fd, tmp = tempfile.mkstemp(dir=drive.settings.home, prefix="dl-")
         try:
-            with os.fdopen(fd, "wb") as out:
+            with os.fdopen(fd, "wb") as out, transfer():
                 entry = drive.get(path, out, progress=reporter(download_id))
         except BaseException:
             Path(tmp).unlink(missing_ok=True)
@@ -685,6 +704,7 @@ def create_app(drive: UnifiedDrive, token: str | None = None,
     if hosted is None:
         @app.post("/api/shutdown", dependencies=api)
         def shutdown():
+            drive.request_cancel()  # running transfers stop and clean up before we exit
             server = getattr(app.state, "server", None)
             if server is not None:
                 server.should_exit = True

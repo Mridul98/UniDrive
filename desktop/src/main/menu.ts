@@ -10,7 +10,7 @@ export type MenuAction =
   | 'files:refresh'
 
 function send(win: BrowserWindow | null, action: MenuAction): void {
-  win?.webContents.send('menu', action)
+  if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send('menu', action)
 }
 
 export function buildMenu(getWindow: () => BrowserWindow | null): void {

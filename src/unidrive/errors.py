@@ -5,6 +5,10 @@ class UniDriveError(Exception):
     """Base class for expected, user-facing errors."""
 
 
+class Cancelled(UniDriveError):
+    """The transfer was stopped because the app is closing."""
+
+
 class InvalidPath(UniDriveError):
     pass
 
