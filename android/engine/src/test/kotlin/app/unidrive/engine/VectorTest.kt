@@ -246,3 +246,26 @@ class DevicePairingTest {
         }
     }
 }
+
+class PieceEncryptorTest {
+    @Test
+    fun `any byte range equals the streamed ciphertext`() {
+        val master = ByteArray(32) { (it * 3).toByte() }
+        val salt = ByteArray(16) { it.toByte() }
+        val prefix = ByteArray(7) { (it + 9).toByte() }
+        for (len in listOf(0, 1, 1000, Crypto.SEGMENT, Crypto.SEGMENT + 1, 2 * Crypto.SEGMENT + 77)) {
+            val plain = Vectors.pattern(len)
+            val whole = ByteArrayOutputStream().also {
+                Crypto.encryptPiece(master, ByteArrayInputStream(plain), len.toLong(), it, salt, prefix)
+            }.toByteArray()
+            val enc = PieceEncryptor(master, ArraySource(plain), salt, prefix)
+            assertEquals(whole.size.toLong(), enc.size)
+            assertContentEquals(whole, enc.read(0, whole.size + 10), "all of $len")
+            for ((off, n) in listOf(0 to 5, 20 to 30, 26 to 3, 27 to 100, whole.size - 20 to 20, whole.size / 2 to 4096)) {
+                if (off < 0 || off >= whole.size) continue
+                val want = whole.copyOfRange(off, minOf(whole.size, off + n))
+                assertContentEquals(want, enc.read(off.toLong(), n), "range $off+$n of $len")
+            }
+        }
+    }
+}
