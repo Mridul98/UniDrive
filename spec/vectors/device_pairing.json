@@ -1,0 +1,15 @@
+{
+  "description": "Device pairing response. Key = HKDF-SHA256(X25519 shared secret, no salt, 'unidrive device pairing v1' + request id); AES-256-GCM with the request id as associated data; the plaintext is a pairing code. 'verification_code' is shown on both screens.",
+  "request_id": "0123456789abcdef0123456789abcdef",
+  "new_computer_private": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+  "new_computer_public": "07a37cbc142093c8b755dc1b10e86cb426374ad16aa853ed0bdfc0b2b86d1c7c",
+  "approver_ephemeral_private": "2122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40",
+  "approver_ephemeral_public": "5869aff450549732cbaaed5e5df9b30a6da31cb0e5742bad5ad4a1a768f1a67b",
+  "shared_secret": "a84dc7c3c8f058b1b2dc4cd1e9b5dc0a7987f88b6a9564cde3391fc421159e77",
+  "derived_key": "ea253c37eab6d1e0f99fd9fb685acdbf4738881291c039612ab5022ba620c3d7",
+  "nonce": "32333435363738393a3b3c3d",
+  "plaintext_code": "UD1-AAAQ-EAYE-AUDA-OCAJ-BIFQ-YDIO-B4IB-CEQT-CQKR-MFYY-DENB-WHA5-DYPQ",
+  "ciphertext": "f2072b31fd3057dac104c85d15464e911080fac01873748fe29a9061cf4337a1fe2a3c502138030cb6706016bcf2f971d3dcdaa83ffdfee8db0916a2a00e8321d85b2b1a1cf3debf2f9dfc44512571a454466b3f",
+  "verification_code": "EEKZ-O43Q",
+  "verification_rule": "base32(sha256(b'unidrive pairing code v1' + public)[:5]) shown as XXXX-XXXX"
+}

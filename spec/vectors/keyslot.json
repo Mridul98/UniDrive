@@ -1,0 +1,25 @@
+{
+  "description": "Key slots. scrypt(r=8,p=1) over the NFKC-normalised, stripped passphrase, then AES-256-GCM. Only N of 2^16, 2^17, 2^18 are accepted. The slot opens to the key text; kfp must match its fingerprint.",
+  "key_text": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+  "key_fingerprint": "9bdd53150ed10587",
+  "cases": [
+    {
+      "name": "plain_2^16",
+      "passphrase": "correct horse battery staple",
+      "also_opens_with": "correct horse battery staple",
+      "slot": "{\"v\":1,\"kdf\":\"scrypt\",\"n\":65536,\"r\":8,\"p\":1,\"kfp\":\"9bdd53150ed10587\",\"salt\":\"GSQvOkVQW2ZxfIeSnaizvg==\",\"nonce\":\"Ag8cKTZDUF1qd4SR\",\"ct\":\"7reO0Ec9yuRjSCznN4LWS0S1sNVMk6qa86DmB8i/H59oQhPUpROqD5I6BpSl7THK7lBJMbo8ne3Wqgfu\"}"
+    },
+    {
+      "name": "default_2^18",
+      "passphrase": "tr0ub4dor and three more words",
+      "also_opens_with": "tr0ub4dor and three more words",
+      "slot": "{\"v\":1,\"kdf\":\"scrypt\",\"n\":262144,\"r\":8,\"p\":1,\"kfp\":\"9bdd53150ed10587\",\"salt\":\"ZG96hZCbprG8x9Ld6PP+CQ==\",\"nonce\":\"Ag8cKTZDUF1qd4SR\",\"ct\":\"N5f1qPOzh03RDqmgLQnCdjwNMw2JIPYIHAh3Tkd5pvQN9on214AbtNGGEka7qsyz3L4gGMjDTPZlMIP2\"}"
+    },
+    {
+      "name": "normalised_2^16",
+      "passphrase": "ｆｕｌｌｗｉｄｔｈ passphrase ok",
+      "also_opens_with": "  fullwidth passphrase ok ",
+      "slot": "{\"v\":1,\"kdf\":\"scrypt\",\"n\":65536,\"r\":8,\"p\":1,\"kfp\":\"9bdd53150ed10587\",\"salt\":\"GSQvOkVQW2ZxfIeSnaizvg==\",\"nonce\":\"Ag8cKTZDUF1qd4SR\",\"ct\":\"r1Ol/Lnc7eVEwIy+8JLkIAC2yTJM+Jn64LQlDoYyvcpOELB+EJnx3oT/XdmqBPVPDfZm8Lumu3SVynwi\"}"
+    }
+  ]
+}
