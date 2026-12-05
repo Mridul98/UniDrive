@@ -31,6 +31,7 @@ export interface UpdateNotice {
   current: string
   latest: string
   url: string
+  changes: { version: string; notes: string[] }[]
 }
 
 export interface UploadItem {
