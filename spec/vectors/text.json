@@ -1,0 +1,26 @@
+{
+  "description": "Encrypted metadata text. Key = HKDF-SHA256(master, empty salt, 'unidrive metadata v1'); no associated data.",
+  "master_key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "cases": [
+    {
+      "plaintext": "",
+      "nonce": "00050a0f14191e23282d3237",
+      "value": "ude1:AAUKDxQZHiMoLTI3Xf_XazuxgVW0wDvSlyPuWw=="
+    },
+    {
+      "plaintext": "report.pdf",
+      "nonce": "01060b10151a1f24292e3338",
+      "value": "ude1:AQYLEBUaHyQpLjM4BfmJu14Zwny1p7Ok4sIbJfypyocyxh9BBJU="
+    },
+    {
+      "plaintext": "{\"path\":\"/a/b.txt\",\"size\":3,\"sha\":\"00\"}",
+      "nonce": "02070c11161b20252a2f3439",
+      "value": "ude1:AgcMERYbICUqLzQ5mK4qPNsiAJ_vcOThuLgemmUtrOHNumhSTsGAQ9rUauxcJbmyveXt0yJ5t3yN_x9bXrB30EsuLg=="
+    },
+    {
+      "plaintext": "naïve café — 日本語 🚀",
+      "nonce": "03080d12171c21262b30353a",
+      "value": "ude1:AwgNEhccISYrMDU6GfBGVOZBpi6MuCUQqFx3yUuCzdsyUA4aC4mh_nbwlys1xxix_07D0jRwxJWYygc="
+    }
+  ]
+}
