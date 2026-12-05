@@ -41,7 +41,7 @@ object Crypto {
         return mac.doFinal(data)
     }
 
-    private fun pieceKey(master: ByteArray, salt: ByteArray) =
+    internal fun pieceKey(master: ByteArray, salt: ByteArray) =
         hkdf(master, salt, "unidrive piece v1".toByteArray())
 
     // ---------------------------------------------------------------- AES-GCM
@@ -67,6 +67,8 @@ object Crypto {
 
     // ---------------------------------------------------------------- pieces
 
+    internal fun pieceHeader(salt: ByteArray, prefix: ByteArray): ByteArray = MAGIC + salt + prefix
+
     /** Reads until [len] bytes or the end of the stream; returns how many were read. */
     private fun readFully(input: InputStream, buf: ByteArray, off: Int, len: Int): Int {
         var got = 0
@@ -82,7 +84,7 @@ object Crypto {
 
     fun ciphertextSize(length: Long): Long = HEADER + length + segments(length) * TAG
 
-    private fun nonce(prefix: ByteArray, index: Long, last: Boolean): ByteArray {
+    internal fun nonce(prefix: ByteArray, index: Long, last: Boolean): ByteArray {
         val n = ByteArray(12)
         System.arraycopy(prefix, 0, n, 0, PREFIX_SIZE)
         for (i in 0 until 4) n[PREFIX_SIZE + i] = (index ushr (8 * (3 - i))).toByte()
