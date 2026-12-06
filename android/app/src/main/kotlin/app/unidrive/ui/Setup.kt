@@ -69,6 +69,15 @@ private fun OpeningScreen(model: AppModel, working: Stage.Working) {
 fun SetupScreen(model: AppModel) {
     val working = model.stage as? Stage.Working
     if (working != null) { OpeningScreen(model, working); return }
+    var guide by rememberSaveable { mutableStateOf(false) }
+    var clientId by rememberSaveable { mutableStateOf("") }
+    var secret by rememberSaveable { mutableStateOf("") }
+    if (guide) {
+        GoogleSetupGuide(onClose = { guide = false }) { client ->
+            clientId = client.clientId; secret = client.clientSecret; guide = false
+        }
+        return
+    }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 48.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -89,31 +98,46 @@ fun SetupScreen(model: AppModel) {
         var byCode by rememberSaveable { mutableStateOf(true) }
         var code by rememberSaveable { mutableStateOf("") }
         var pass by rememberSaveable { mutableStateOf("") }
-        var clientId by rememberSaveable { mutableStateOf("") }
-        var secret by rememberSaveable { mutableStateOf("") }
 
         // The usual way in comes first and alone; the other way is one tap away.
         if (byCode) {
             val clipboard = androidx.compose.ui.platform.LocalContext.current.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
             OutlinedTextField(code, { code = it }, Modifier.fillMaxWidth(), label = { Text("Pairing code") }, minLines = 3, maxLines = 5)
+            val context = androidx.compose.ui.platform.LocalContext.current
+            var scanNote by rememberSaveable { mutableStateOf<String?>(null) }
+            // The scanner is a Google Play services screen, so it needs no camera permission here.
+            Button(
+                onClick = {
+                    scanNote = null
+                    val options = com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions.Builder()
+                        .setBarcodeFormats(com.google.mlkit.vision.barcode.common.Barcode.FORMAT_QR_CODE).build()
+                    com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(context, options).startScan()
+                        .addOnSuccessListener { b -> b.rawValue?.trim()?.takeIf { it.startsWith("UD") }?.let { code = it } ?: run { scanNote = "That QR code is not a UniDrive pairing code." } }
+                        .addOnCanceledListener { }
+                        .addOnFailureListener { scanNote = "Scanning isn't available on this phone. Paste the code instead." }
+                },
+                Modifier.fillMaxWidth(),
+            ) { Ic(app.unidrive.R.drawable.ic_scan, size = 18.dp); Spacer(Modifier.width(8.dp)); Text("Scan QR code") }
+            scanNote?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             OutlinedButton({ clipboard.primaryClip?.getItemAt(0)?.text?.toString()?.let { code = it.trim() } }) {
-                Ic(app.unidrive.R.drawable.ic_paste, size = 18.dp); Spacer(Modifier.width(8.dp)); Text("Paste from clipboard")
+                Ic(app.unidrive.R.drawable.ic_paste, size = 18.dp); Spacer(Modifier.width(8.dp)); Text("Or paste from clipboard")
             }
             Expandable("Where do I get a code?") {
-                Step(1, "On a computer where UniDrive is set up, open Settings and copy the pairing code. Use the longer one that starts with UD2-.")
-                Step(2, "Send it to this phone (a message to yourself works) and paste it above.")
+                Step(1, "On a computer where UniDrive is set up, open Settings and choose Pair another computer, then Show code. A QR code appears.")
+                Step(2, "Tap Scan QR code here and point the camera at it. Or copy the code, send it to this phone and paste it above.")
                 Step(3, "Sign in to one Google account from your pool. UniDrive connects the rest.")
             }
         } else {
             OutlinedTextField(pass, { pass = it }, Modifier.fillMaxWidth(), label = { Text("Passphrase") }, singleLine = true,
                 visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
             Text(
-                "A passphrase doesn't include your Google client, so enter it too (the ID and secret from your computer's guided setup).",
+                "A passphrase doesn't include your Google client, so enter it too (from your computer's guided setup, or create one here).",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             OutlinedTextField(clientId, { clientId = it }, Modifier.fillMaxWidth(), label = { Text("Google client ID") }, singleLine = true)
             OutlinedTextField(secret, { secret = it }, Modifier.fillMaxWidth(), label = { Text("Google client secret") }, singleLine = true,
                 visualTransformation = PasswordVisualTransformation())
+            OutlinedButton({ guide = true }) { Text(if (clientId.isBlank()) "I don't have a client yet: walk me through it" else "Set up a different client") }
         }
 
         model.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
