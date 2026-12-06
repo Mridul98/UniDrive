@@ -387,3 +387,17 @@ desktop/             Electron + React desktop app (src/main, src/renderer, elect
 - Empty folders and zero-byte files aren't restored by `rebuild`.
 - If a file was split across accounts and one of them is disconnected, the pieces on the other
   accounts stay in place (so reconnecting restores the file) and still use their space.
+
+## Android
+
+The Android app lives in `android/` (Kotlin engine in `android/engine`, Jetpack Compose app in
+`android/app`). It reads and writes the same encrypted pool as the desktop app: the byte-level
+formats are in `spec/FORMATS.md`, and both engines are tested against the same golden vectors and
+against each other's output (`./gradlew :engine:test` in `android/`, then `uv run pytest`).
+
+Its version is the desktop app's version (`desktop/package.json`), and a release builds a signed
+`UniDrive-<version>.apk` next to the desktop installers. Signing needs the repository secrets
+described at the top of `.github/workflows/android-installer.yml`.
+
+To install the APK, open it on the phone and allow "install unknown apps" for the browser or file
+manager you used. Updates install over the old version as long as they are signed with the same key.

@@ -1,0 +1,97 @@
+name: Android installer
+
+# Builds the signed Android app (UniDrive-<version>.apk).
+# Run it from the Actions tab, optionally giving the name of a release to attach the APK to.
+# Needs four repository secrets (Settings > Secrets and variables > Actions):
+#   ANDROID_KEYSTORE_BASE64    the release keystore, base64-encoded
+#   ANDROID_KEYSTORE_PASSWORD  its password
+#   ANDROID_KEY_ALIAS          the key's alias (unidrive)
+#   ANDROID_KEY_PASSWORD       the key's password (same as the keystore's if you used one)
+# Without them the APK is not built, so an unsigned app is never published: the key is what
+# lets installed copies update, and losing it means every install has to be removed first.
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Existing release to attach the APK to (blank = just keep it as a build artifact)"
+        required: false
+        default: ""
+  workflow_call:
+    inputs:
+      release_tag:
+        type: string
+        required: false
+        default: ""
+    secrets:
+      ANDROID_KEYSTORE_BASE64:
+        required: false
+      ANDROID_KEYSTORE_PASSWORD:
+        required: false
+      ANDROID_KEY_ALIAS:
+        required: false
+      ANDROID_KEY_PASSWORD:
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      HAVE_KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Test the engine
+        working-directory: android
+        run: ./gradlew :engine:test --no-daemon
+
+      - name: No signing key
+        if: env.HAVE_KEY != 'true'
+        run: echo "::warning::ANDROID_KEYSTORE_BASE64 is not set, so no APK was built. See the comment at the top of android-installer.yml."
+
+      - name: Build the signed APK
+        if: env.HAVE_KEY == 'true'
+        working-directory: android
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          UNIDRIVE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          UNIDRIVE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          UNIDRIVE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          umask 077
+          echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+          export UNIDRIVE_KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
+          ./gradlew :app:assembleRelease --no-daemon
+          rm -f "$RUNNER_TEMP/release.jks"
+          version=$(node -p "require('../desktop/package.json').version")
+          cp app/build/outputs/apk/release/app-release.apk "UniDrive-$version.apk"
+          echo "APK=android/UniDrive-$version.apk" >> "$GITHUB_ENV"
+
+      - name: Check the APK is signed
+        if: env.HAVE_KEY == 'true'
+        run: |
+          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$apksigner" verify --print-certs "$APK" | head -3
+
+      - uses: actions/upload-artifact@v4
+        if: env.HAVE_KEY == 'true'
+        with:
+          name: UniDrive-Android
+          path: ${{ env.APK }}
+          if-no-files-found: error
+
+      - name: Attach to the release
+        if: env.HAVE_KEY == 'true' && inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: gh release upload "$TAG" "$APK" --clobber
