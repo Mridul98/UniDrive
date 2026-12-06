@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -24,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -85,11 +87,41 @@ private fun AccountsScreen(model: AppModel) {
     val scan = model.scan
     LazyColumn(Modifier.fillMaxSize()) {
         item {
-            Text("${pool.accounts.size} account${if (pool.accounts.size == 1) "" else "s"} connected", Modifier.padding(16.dp), style = MaterialTheme.typography.titleMedium)
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("${pool.accounts.size} account${if (pool.accounts.size == 1) "" else "s"} connected", style = MaterialTheme.typography.titleMedium)
+                val work = model.accountWork
+                if (work != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Text(work, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        OutlinedButton(model::cancelSetup) { Text("Cancel") }
+                    }
+                } else Button(model::addAccount) { Text("Add a Google account") }
+            }
         }
         items(pool.accounts, key = { it.id }) { a ->
+            var menu by remember { mutableStateOf(false) }
+            var confirm by remember { mutableStateOf(false) }
+            val isPaused = a.id in model.paused
+            if (confirm) androidx.compose.material3.AlertDialog(
+                onDismissRequest = { confirm = false },
+                title = { Text("Disconnect ${a.label}?") },
+                text = { Text("UniDrive stops using this account on all your devices. Nothing is deleted from it. Files that were only on this account are hidden until you connect it again.") },
+                confirmButton = { androidx.compose.material3.TextButton({ confirm = false; model.disconnectAccount(a.id) }) { Text("Disconnect", color = MaterialTheme.colorScheme.error) } },
+                dismissButton = { androidx.compose.material3.TextButton({ confirm = false }) { Text("Cancel") } },
+            )
             Column(Modifier.fillMaxWidth().padding(16.dp, 8.dp)) {
-                Text(a.label, style = MaterialTheme.typography.bodyLarge)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(a.label + if (isPaused) "  · paused" else "", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    Box {
+                        androidx.compose.material3.TextButton({ menu = true }) { Text("⋮") }
+                        androidx.compose.material3.DropdownMenu(menu, { menu = false }) {
+                            androidx.compose.material3.DropdownMenuItem({ Text(if (isPaused) "Resume" else "Pause") }, { menu = false; model.setPaused(a.id, !isPaused) })
+                            androidx.compose.material3.DropdownMenuItem({ Text("Disconnect", color = MaterialTheme.colorScheme.error) }, { menu = false; confirm = true })
+                        }
+                    }
+                }
+                if (isPaused) Text("New files won't be stored here from this phone. Existing files still open.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 val d = model.usage?.drives?.firstOrNull { it.id == a.id }
                 if (d == null) Text("Reading…", style = MaterialTheme.typography.bodySmall)
                 else {
@@ -114,6 +146,7 @@ private fun AccountsScreen(model: AppModel) {
                 Column(Modifier.fillMaxWidth().padding(16.dp, 8.dp)) {
                     Text(label, style = MaterialTheme.typography.bodyLarge)
                     Text(why, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    if (model.accountWork == null) OutlinedButton(model::addAccount) { Text("Sign in again") }
                 }
             }
         }

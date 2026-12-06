@@ -10,7 +10,7 @@ kotlin {
 dependencies {
     // scrypt and X25519 (the JDK only has X25519 from Java 11, Android only from API 33).
     implementation("org.bouncycastle:bcprov-jdk18on:1.80")
-    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
+    api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     testImplementation(kotlin("test"))

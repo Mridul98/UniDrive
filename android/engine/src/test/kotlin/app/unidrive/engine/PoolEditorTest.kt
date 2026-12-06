@@ -175,6 +175,12 @@ class KotlinWritesForPythonTest {
             val path = if (p == listOf("hello.txt")) "/greeting.txt" else Paths.join(p)
             path to Codes.sha256(d).joinToString("") { "%02x".format(it) } + ":" + d.size
         }
+        // The pool manifest the phone writes: two accounts and the phone itself.
+        val creds = GoogleCredentials("refresh-x", "client-x", "secret-x")
+        ManifestSync.reconcile(master, accounts, emptyList(), DeviceInfo("0123456789abcdef0123456789abcdef", "Test phone", "android"),
+            listOf(ManifestSync.accountEntry(creds, "111", "a@example.com", "folder-a", 1_800_000_000.5),
+                ManifestSync.accountEntry(creds, "222", "b@example.com", "folder-b", 1_800_000_001.0)),
+            now = 1_800_000_002.0)
         for (m in mem) {
             val dir = java.io.File(out, m.name).also { it.mkdirs() }
             for (o in m.objects.values) {
@@ -235,5 +241,25 @@ class LocationsAndUsageTest {
         assertEquals(300_000L + 100_000L, da.unidriveBytes)
         assertEquals(1, u.drives.first { it.id == "b" }.files)
         assertEquals("/v.mp4", u.largest.first().first)
+    }
+}
+
+class PausedAccountsTest {
+    @Test
+    fun `new files avoid a paused drive but can still be read and deleted there`() {
+        val a = MemoryBackend("a"); val b = MemoryBackend("b")
+        val accounts = listOf(a, b).map { PoolAccount(it.name, it.name, it) }
+        var paused = setOf<String>()
+        val editor = PoolEditor(PoolWriter.master, accounts, reserveBytes = 0, paused = { paused })
+        editor.put(listOf("old.bin"), ArraySource(PoolWriter.bytes(1000)), targets = listOf("a"))
+        paused = setOf("a")
+        editor.put(listOf("new.bin"), ArraySource(PoolWriter.bytes(1000, 2)))
+        assertEquals(1, a.objects.size); assertEquals(1, b.objects.size)
+        assertFailsWith<InsufficientSpaceException> { editor.put(listOf("x.bin"), ArraySource(PoolWriter.bytes(10)), targets = listOf("a")) }
+        val files = PoolScanner.scan(accounts, PoolWriter.master).files
+        assertEquals(2, editor.delete(files))
+        assertTrue(a.objects.isEmpty() && b.objects.isEmpty())
+        paused = setOf("a", "b")
+        assertFailsWith<InsufficientSpaceException> { editor.put(listOf("y.bin"), ArraySource(PoolWriter.bytes(10))) }
     }
 }

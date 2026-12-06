@@ -13,6 +13,10 @@ import app.unidrive.engine.AuthExpiredException
 import app.unidrive.engine.FileSource
 import app.unidrive.engine.InvalidPathException
 import app.unidrive.engine.Paths
+import app.unidrive.engine.DeviceInfo
+import app.unidrive.engine.ManifestDevice
+import app.unidrive.engine.ManifestSync
+import app.unidrive.engine.PoolAccount
 import app.unidrive.engine.PoolEditor
 import app.unidrive.engine.PoolUsage
 import app.unidrive.engine.Usage
@@ -31,6 +35,8 @@ import app.unidrive.engine.PoolScanner
 import app.unidrive.engine.ScanResult
 import app.unidrive.engine.UniDriveException
 import java.util.concurrent.TimeUnit
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
@@ -195,8 +201,9 @@ class AppModel(private val app: Application) {
             progress = { stage = Stage.Working(it) },
         )
         pool = connected
-        editor = PoolEditor(connected.master, connected.accounts)
+        editor = PoolEditor(connected.master, connected.accounts, paused = { paused })
         read(connected)
+        syncManifest()
         stage = Stage.Ready
     }
 
@@ -217,7 +224,7 @@ class AppModel(private val app: Application) {
         refreshing = true
         scope.launch {
             try {
-                keepAlive("Refreshing…") { read(p) }
+                keepAlive("Refreshing…") { read(p); syncManifest() }
             } catch (e: UniDriveException) {
                 message = e.message
             } finally {
@@ -467,6 +474,120 @@ class AppModel(private val app: Application) {
             } catch (e: CancelledException) { t.state = TransferState.Cancelled
             } catch (e: Exception) { t.state = TransferState.Failed; t.error = fail(e) }
             finally { tmp.delete() }
+        }
+    }
+
+    // ------------------------------------------------------------------ accounts and this device
+
+    /** Accounts paused on this phone: nothing new is stored there. Reading still works. */
+    var paused by mutableStateOf<Set<String>>(app.getSharedPreferences("folders", android.content.Context.MODE_PRIVATE).getStringSet("paused", emptySet()) ?: emptySet())
+        private set
+
+    /** What the account screen is doing right now ("Waiting for you to sign in…"), or null. */
+    var accountWork by mutableStateOf<String?>(null)
+        private set
+
+    fun setPaused(id: String, pause: Boolean) {
+        paused = if (pause) paused + id else paused - id
+        folderPrefs.edit().putStringSet("paused", paused).apply()
+    }
+
+    private fun device(): DeviceInfo {
+        val prefs = app.getSharedPreferences("device", android.content.Context.MODE_PRIVATE)
+        val id = prefs.getString("id", null) ?: java.util.UUID.randomUUID().toString().replace("-", "").also { prefs.edit().putString("id", it).apply() }
+        val name = (android.os.Build.MODEL ?: "Phone").filter { !it.isISOControl() }.trim().ifEmpty { "Phone" }
+        return DeviceInfo(id, name, "android")
+    }
+
+    private fun deviceList(r: ManifestSync.Result): List<ManifestDevice> = r.devices.mapNotNull { o ->
+        fun s(k: String) = o[k]?.jsonPrimitive?.content ?: ""
+        fun n(k: String) = o[k]?.jsonPrimitive?.doubleOrNull ?: 0.0
+        if (s("removed") == "true") null else ManifestDevice(s("id"), s("name"), s("platform"), n("added_at"), n("last_seen"), n("updated"))
+    }
+
+    /**
+     * Makes the pool's account list the same on every drive, and lists this phone among the
+     * computers. Best effort: a drive that can't be written to now is simply tried next time.
+     */
+    @Synchronized
+    private fun syncManifest(changes: List<kotlinx.serialization.json.JsonObject> = emptyList()): ManifestSync.Result? {
+        val p = pool ?: return null
+        val r = scan ?: return null
+        val writable = p.accounts.filter { it.label !in r.unreachable }
+        val result = ManifestSync.reconcile(p.master, writable, r.manifests, device(), changes)
+        pool = p.copy(devices = deviceList(result))
+        return result
+    }
+
+    /**
+     * Signs in to another Google account and adds it to the pool for every device. With
+     * [expectedId] it replaces the sign-in of that account instead (when it expired).
+     */
+    fun addAccount() {
+        val p = pool ?: return
+        val saved = vault.load() ?: return
+        if (accountWork != null) return
+        message = null
+        cancelSignIn.set(false)
+        accountWork = "Waiting for you to sign in to Google in the browser…"
+        scope.launch {
+            try {
+                keepAlive("Adding a Google account…") {
+                    val creds = OAuthLoopback(saved.clientId, saved.clientSecret, { url ->
+                        app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }, http).signIn(cancelSignIn)
+                    accountWork = "Setting up the new account…"
+                    val backend = DriveBackend.connect(creds, null, http)
+                    val (id, email) = backend.whoami()
+                    if (p.accounts.any { it.id == id }) throw InvalidInputException("$email is already in this pool.")
+                    val entry = ManifestSync.accountEntry(creds, id, email, backend.folderId, System.currentTimeMillis() / 1000.0)
+                    val accounts = p.accounts + PoolAccount(id, email, backend)
+                    val result = ManifestSync.reconcile(p.master, accounts, scan?.manifests ?: emptyList(), device(), listOf(entry))
+                    pool = p.copy(accounts = accounts, failures = p.failures.filterNot { it.first == email }, devices = deviceList(result))
+                    editor = PoolEditor(p.master, accounts, paused = { paused })
+                    accountWork = "Reading your files…"
+                    read(pool!!)
+                }
+            } catch (e: CancelledException) {
+                message = "Sign-in was cancelled."
+            } catch (e: Exception) {
+                message = fail(e)
+            } finally {
+                accountWork = null
+            }
+        }
+    }
+
+    /**
+     * Stops using an account on every device. Nothing is deleted from it: files that were only
+     * there are hidden until it is connected again.
+     */
+    fun disconnectAccount(id: String) {
+        val p = pool ?: return
+        if (id == vault.load()?.accountId) {
+            message = "This phone opens your pool through that account, so it can't be disconnected here. Disconnect it from a computer, or sign out of this phone first."
+            return
+        }
+        if (accountWork != null) return
+        message = null
+        accountWork = "Disconnecting…"
+        scope.launch {
+            try {
+                keepAlive("Disconnecting an account…") {
+                    val accounts = p.accounts.filter { it.id != id }
+                    val result = ManifestSync.reconcile(p.master, accounts, scan?.manifests ?: emptyList(), device(),
+                        listOf(ManifestSync.removal(id, System.currentTimeMillis() / 1000.0)))
+                    if (result.failed.isNotEmpty()) message = "Disconnected, but couldn't tell ${result.failed.joinToString(", ")} yet. It will sync on the next refresh."
+                    pool = p.copy(accounts = accounts, devices = deviceList(result))
+                    editor = PoolEditor(p.master, accounts, paused = { paused })
+                    setPaused(id, false)
+                    read(pool!!)
+                }
+            } catch (e: Exception) {
+                message = fail(e)
+            } finally {
+                accountWork = null
+            }
         }
     }
 
