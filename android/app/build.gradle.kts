@@ -3,6 +3,13 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// One version for every platform: the desktop app's version in desktop/package.json.
+val unidriveVersion: String = Regex("\"version\"\\s*:\\s*\"(\\d+)\\.(\\d+)\\.(\\d+)\"")
+    .find(rootProject.projectDir.resolve("../desktop/package.json").readText())
+    ?.groupValues?.drop(1)?.joinToString(".")
+    ?: error("Could not read the version from desktop/package.json")
+val unidriveVersionCode: Int = unidriveVersion.split(".").map { it.toInt() }.let { (major, minor, patch) -> major * 10000 + minor * 100 + patch }
+
 android {
     namespace = "app.unidrive"
     compileSdk = 36
@@ -11,8 +18,26 @@ android {
         applicationId = "app.unidrive"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.0.1"
+        versionCode = unidriveVersionCode
+        versionName = unidriveVersion
+    }
+
+    // The release key comes from the environment (CI secrets, or a local shell), never from the repo.
+    // Without it the release build is left unsigned, and CI refuses to publish it.
+    val keystore = System.getenv("UNIDRIVE_KEYSTORE_FILE")
+    if (keystore != null) {
+        signingConfigs.create("release") {
+            storeFile = file(keystore)
+            storePassword = System.getenv("UNIDRIVE_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("UNIDRIVE_KEY_ALIAS") ?: "unidrive"
+            keyPassword = System.getenv("UNIDRIVE_KEY_PASSWORD") ?: System.getenv("UNIDRIVE_KEYSTORE_PASSWORD")
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig = signingConfigs.findByName("release")
+            isMinifyEnabled = false   // not yet: the engine uses reflection-free JSON, but this needs a device test first
+        }
     }
 
     buildFeatures { compose = true }
