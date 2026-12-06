@@ -69,6 +69,15 @@ private fun OpeningScreen(model: AppModel, working: Stage.Working) {
 fun SetupScreen(model: AppModel) {
     val working = model.stage as? Stage.Working
     if (working != null) { OpeningScreen(model, working); return }
+    var guide by rememberSaveable { mutableStateOf(false) }
+    var clientId by rememberSaveable { mutableStateOf("") }
+    var secret by rememberSaveable { mutableStateOf("") }
+    if (guide) {
+        GoogleSetupGuide(onClose = { guide = false }) { client ->
+            clientId = client.clientId; secret = client.clientSecret; guide = false
+        }
+        return
+    }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 48.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -89,8 +98,6 @@ fun SetupScreen(model: AppModel) {
         var byCode by rememberSaveable { mutableStateOf(true) }
         var code by rememberSaveable { mutableStateOf("") }
         var pass by rememberSaveable { mutableStateOf("") }
-        var clientId by rememberSaveable { mutableStateOf("") }
-        var secret by rememberSaveable { mutableStateOf("") }
 
         // The usual way in comes first and alone; the other way is one tap away.
         if (byCode) {
@@ -108,12 +115,13 @@ fun SetupScreen(model: AppModel) {
             OutlinedTextField(pass, { pass = it }, Modifier.fillMaxWidth(), label = { Text("Passphrase") }, singleLine = true,
                 visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
             Text(
-                "A passphrase doesn't include your Google client, so enter it too (the ID and secret from your computer's guided setup).",
+                "A passphrase doesn't include your Google client, so enter it too (from your computer's guided setup, or create one here).",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             OutlinedTextField(clientId, { clientId = it }, Modifier.fillMaxWidth(), label = { Text("Google client ID") }, singleLine = true)
             OutlinedTextField(secret, { secret = it }, Modifier.fillMaxWidth(), label = { Text("Google client secret") }, singleLine = true,
                 visualTransformation = PasswordVisualTransformation())
+            OutlinedButton({ guide = true }) { Text(if (clientId.isBlank()) "I don't have a client yet: walk me through it" else "Set up a different client") }
         }
 
         model.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
