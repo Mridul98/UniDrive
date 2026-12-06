@@ -14,6 +14,8 @@ ANY_HEADING = re.compile(r"^\s*#{1,6}\s")
 BULLET = re.compile(r"^\s*[*-]\s+(.*\S)\s*$")
 RELEASE_TITLE = re.compile(r"^\s*(release|bump)\b.*\d+\.\d+\.\d+", re.I)
 PLACEHOLDER = re.compile(r"^(\(|<!--)")
+# A PR with nothing users would notice says so, and is left out of the release notes.
+NOTHING = re.compile(r"^(none|nothing|n/a|no user-facing changes?)\.?$", re.I)
 
 
 def bullets(body: str) -> list[str]:
@@ -30,11 +32,17 @@ def bullets(body: str) -> list[str]:
     return out
 
 
+def opted_out(bullet_list: list[str]) -> bool:
+    return bool(bullet_list) and all(NOTHING.match(b.strip()) for b in bullet_list)
+
+
 def main() -> None:
     prs = sorted(json.load(sys.stdin), key=lambda p: p["number"])
     lines: list[str] = []
     for pr in prs:
         found = bullets(pr.get("body") or "")
+        if opted_out(found):
+            continue
         if found:
             lines += [f"* {b}" for b in found]
         elif not RELEASE_TITLE.match(pr["title"]):
