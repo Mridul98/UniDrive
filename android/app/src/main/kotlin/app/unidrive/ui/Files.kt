@@ -65,7 +65,7 @@ fun FilesScreen(model: AppModel) {
         if (uris.isNotEmpty()) model.upload(uris, "/" + path.joinToString("/"))
     }
 
-    val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri: Uri? ->
+    val saver = rememberLauncherForActivityResult(SaveAs) { uri: Uri? ->
         val e = pendingSave
         pendingSave = null
         if (uri != null && e != null) model.download(e, uri)
@@ -270,4 +270,22 @@ fun FolderPicker(folders: List<String>, title: String, onDismiss: () -> Unit, on
         confirmButton = {},
         dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
     )
+}
+
+/**
+ * "Save as" with the file's real type. With a generic type Android renames a second download of
+ * the same file to "name.mp4 (1)", which no app will open.
+ */
+private object SaveAs : androidx.activity.result.contract.ActivityResultContract<String, Uri?>() {
+    override fun createIntent(context: android.content.Context, input: String) =
+        android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT)
+            .addCategory(android.content.Intent.CATEGORY_OPENABLE)
+            .setType(
+                android.webkit.MimeTypeMap.getSingleton()
+                    .getMimeTypeFromExtension(input.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream",
+            )
+            .putExtra(android.content.Intent.EXTRA_TITLE, input)
+
+    override fun parseResult(resultCode: Int, intent: android.content.Intent?): Uri? =
+        intent.takeIf { resultCode == android.app.Activity.RESULT_OK }?.data
 }
