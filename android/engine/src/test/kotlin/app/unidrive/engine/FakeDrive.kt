@@ -19,7 +19,11 @@ class FakeDrive : AutoCloseable {
         val id: String, var name: String, val isFolder: Boolean, val parent: String?,
         val props: MutableMap<String, String>, var description: String, var data: ByteArray = ByteArray(0),
         var trashed: Boolean = false,
-    )
+    ) {
+        /** Creation order, so listings can tell which object is newer. */
+        val seq: Long = next++
+        companion object { private var next = 0L }
+    }
 
     val files = linkedMapOf<String, Item>()
     private class Session(val meta: JsonObject, val buf: java.io.ByteArrayOutputStream = java.io.ByteArrayOutputStream())
@@ -102,7 +106,7 @@ class FakeDrive : AutoCloseable {
         val next = if (from + limit < hits.size) ""","nextPageToken":"${from + limit}"""" else ""
         val items = page.joinToString(",") {
             val props = it.props.entries.joinToString(",") { (k, v) -> "\"$k\":\"$v\"" }
-            """{"id":"${it.id}","size":"${it.data.size}","appProperties":{$props},"description":${Json.encodeToString(kotlinx.serialization.serializer<String>(), it.description)},"createdTime":"2026-01-02T03:04:05.000Z"}"""
+            """{"id":"${it.id}","size":"${it.data.size}","appProperties":{$props},"description":${Json.encodeToString(kotlinx.serialization.serializer<String>(), it.description)},"createdTime":"${java.time.Instant.parse("2026-01-02T03:04:05Z").plusSeconds(it.seq)}"}"""
         }
         return json(200, """{"files":[$items]$next}""")
     }

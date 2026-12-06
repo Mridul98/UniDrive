@@ -22,3 +22,12 @@ class AuthExpiredException(message: String = "Google sign-in expired or was revo
 
 /** Google Drive answered with an error. [status] is the HTTP status (0 = no answer). */
 class DriveException(val status: Int, message: String, cause: Throwable? = null) : UniDriveException(message, cause)
+
+/** A path or name that is not allowed (see spec: no "..", slashes or control characters). */
+class InvalidPathException(message: String) : UniDriveException(message)
+
+/** Something asked for does not exist in the pool. */
+class NotFoundException(message: String) : UniDriveException(message)
+
+/** A file is not complete on the drives (a piece is missing on every copy). */
+class IncompleteException(message: String) : UniDriveException(message)

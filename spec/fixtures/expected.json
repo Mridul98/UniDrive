@@ -1,0 +1,55 @@
+{
+  "key_text": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+  "files": [
+    {
+      "path": "/hello.txt",
+      "size": 29,
+      "sha256": "7710293597324417a50e550f27b5f5b6edddd80c71b9e392e110656ae50c23e9",
+      "locations": [
+        "drive-a"
+      ]
+    },
+    {
+      "path": "/docs/notes/ideas.md",
+      "size": 28,
+      "sha256": "7e2efd2f87c8fcb61a9765ad0b35c47ed6d6e9c1aa4306c568f04d2602e9432b",
+      "locations": [
+        "drive-a"
+      ]
+    },
+    {
+      "path": "/docs/report 2026.pdf",
+      "size": 5000,
+      "sha256": "0376eb9756aa9adda3c14ab3d0e665ada485840d30735637c4fb4e9bba01ecaa",
+      "locations": [
+        "drive-a"
+      ]
+    },
+    {
+      "path": "/photos/日本語.jpg",
+      "size": 20000,
+      "sha256": "a3b3eb4a59508439bcfd923cc72afe0b330b68a90ca4b18285eb3b857efc39ba",
+      "locations": [
+        "drive-a"
+      ]
+    },
+    {
+      "path": "/big.bin",
+      "size": 153600,
+      "sha256": "d26d6ad3554b019766cddbeeb746ec2c53c6617e3bd814b1000d22ca52c94eef",
+      "locations": [
+        "drive-a",
+        "drive-b",
+        "drive-c"
+      ]
+    },
+    {
+      "path": "/exact.bin",
+      "size": 1048576,
+      "sha256": "fbbab289f7f94b25736c58be46a994c441fd02552cc6022352e3d86d2fab7c83",
+      "locations": [
+        "drive-d"
+      ]
+    }
+  ]
+}
