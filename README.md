@@ -314,6 +314,26 @@ drive's files.
   via UniDrive.
 
 <details>
+<summary><b>How does UniDrive keep my files private?</b></summary>
+
+| | |
+|---|---|
+| **Encrypted before upload** | Every file is scrambled on your device before it leaves it. Google only ever stores random-looking pieces. File names, folders and sizes are hidden too. |
+| **One key, yours** | A single master key protects everything. It never leaves your devices unprotected. Without it, nobody can read your files, including Google and us. |
+| **Your passphrase guards the key** | The passphrase (at least 14 characters) is deliberately slow to guess. On Android the key is kept in the phone's secure storage. |
+| **Sign in once** | Your account list is stored encrypted in your drives. That's why one sign-in on a new device connects the rest, and only someone with your key can read that list. |
+| **Adding a device** | A pairing code or QR carries the key to your other device. Treat it like a password and show it only while pairing. |
+| **Narrow Google access** | UniDrive can only see files it created, never the rest of your Drive. |
+
+**What it can't protect you from:** losing both your passphrase and your recovery code (your files
+can't be recovered), or someone getting hold of your pairing code or an unlocked device that
+has your key. UniDrive hasn't been independently security-audited.
+
+Want the details? See [Security design](#security-design).
+
+</details>
+
+<details>
 <summary><b>Why do I need my own Google client?</b></summary>
 
 | | |
