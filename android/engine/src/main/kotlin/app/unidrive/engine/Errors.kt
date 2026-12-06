@@ -31,3 +31,9 @@ class NotFoundException(message: String) : UniDriveException(message)
 
 /** A file is not complete on the drives (a piece is missing on every copy). */
 class IncompleteException(message: String) : UniDriveException(message)
+
+/** Something is already at that path. */
+class AlreadyExistsException(message: String) : UniDriveException(message)
+
+/** The drives do not have room for what the person is storing. */
+class InsufficientSpaceException(message: String) : UniDriveException(message)

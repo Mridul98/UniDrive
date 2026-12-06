@@ -21,5 +21,6 @@ tasks.test {
     useJUnitPlatform()
     // The test vectors are shared with the Python engine and live at the repository root.
     systemProperty("unidrive.spec", rootProject.projectDir.resolve("../spec").canonicalPath)
+    systemProperty("unidrive.interop", layout.buildDirectory.dir("interop-out").get().asFile.absolutePath)
     maxHeapSize = "1g"
 }

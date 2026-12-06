@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -18,7 +20,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
@@ -51,6 +57,14 @@ fun FilesScreen(model: AppModel) {
     var picked by remember { mutableStateOf<Entry?>(null) }
     var pendingSave by remember { mutableStateOf<Entry?>(null) }
 
+    var renaming by remember { mutableStateOf<Entry?>(null) }
+    var moving by remember { mutableStateOf<Entry?>(null) }
+    var deleting by remember { mutableStateOf<Entry?>(null) }
+    var creating by remember { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) model.upload(uris, "/" + path.joinToString("/"))
+    }
+
     val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri: Uri? ->
         val e = pendingSave
         pendingSave = null
@@ -70,6 +84,10 @@ fun FilesScreen(model: AppModel) {
             placeholder = { Text("Search files and folders") },
             trailingIcon = { if (searching) TextButton({ query = "" }) { Text("Clear") } },
         )
+        Row(Modifier.fillMaxWidth().padding(12.dp, 0.dp, 12.dp, 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button({ picker.launch(arrayOf("*/*")) }, enabled = !searching) { Text("Upload") }
+            OutlinedButton({ creating = true }, enabled = !searching) { Text("New folder") }
+        }
         if (!searching) Breadcrumbs(path) { path = path.take(it) }
         else Text("${entries.size} result${if (entries.size == 1) "" else "s"}", Modifier.padding(16.dp, 4.dp), style = MaterialTheme.typography.labelMedium)
         HorizontalDivider()
@@ -88,13 +106,33 @@ fun FilesScreen(model: AppModel) {
         } else {
             LazyColumn(Modifier.fillMaxSize()) {
                 items(entries, key = { it.path }) { e ->
-                    EntryRow(e, showPath = searching) {
+                    EntryRow(
+                        e, showPath = searching,
+                        onRename = { renaming = e }, onMove = { moving = e }, onDelete = { deleting = e },
+                    ) {
                         if (e.isDir) { query = ""; path = e.path.split('/').filter { it.isNotEmpty() } } else picked = e
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                 }
             }
         }
+    }
+
+    if (creating) NameDialog("New folder", "Folder name", "", "Create", { creating = false }) { model.newFolder(here, it); creating = false }
+    renaming?.let { e -> NameDialog("Rename", "New name", e.name, "Rename", { renaming = null }) { model.rename(e, it); renaming = null } }
+    moving?.let { e ->
+        FolderPicker(tree.folders().filterNot { f -> e.isDir && (f == e.path || f.startsWith(e.path + "/")) }, "Move “${e.name}” to…", { moving = null }) {
+            model.move(e, it); moving = null
+        }
+    }
+    deleting?.let { e ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("Delete ${e.name}?") },
+            text = { Text(if (e.isDir) "This folder and everything in it will be deleted from your drives. This can't be undone." else "This file will be deleted from your drives. This can't be undone.") },
+            confirmButton = { TextButton({ model.delete(e); deleting = null }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton({ deleting = null }) { Text("Cancel") } },
+        )
     }
 
     picked?.let { e ->
@@ -133,7 +171,8 @@ private fun Breadcrumbs(path: List<String>, go: (Int) -> Unit) {
 }
 
 @Composable
-private fun EntryRow(e: Entry, showPath: Boolean, onClick: () -> Unit) {
+private fun EntryRow(e: Entry, showPath: Boolean, onRename: () -> Unit, onMove: () -> Unit, onDelete: () -> Unit, onClick: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(16.dp, 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -154,6 +193,14 @@ private fun EntryRow(e: Entry, showPath: Boolean, onClick: () -> Unit) {
         if (!e.isDir && e.locations.size > 1) {
             Text("${e.locations.size} drives", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        Box {
+            TextButton({ menu = true }) { Text("⋮") }
+            DropdownMenu(menu, { menu = false }) {
+                DropdownMenuItem({ Text("Rename") }, { menu = false; onRename() })
+                DropdownMenuItem({ Text("Move to…") }, { menu = false; onMove() })
+                DropdownMenuItem({ Text("Delete", color = MaterialTheme.colorScheme.error) }, { menu = false; onDelete() })
+            }
+        }
     }
 }
 
@@ -163,7 +210,7 @@ fun TransfersPanel(model: AppModel) {
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(12.dp, 8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Transfers", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-            if (model.transfers.any { it.state != TransferState.Running }) TextButton(model::clearFinished) { Text("Clear finished") }
+            if (model.transfers.any { it.state != TransferState.Running && it.state != TransferState.Waiting }) TextButton(model::clearFinished) { Text("Clear finished") }
         }
         model.transfers.take(3).forEach { TransferRow(it, model) }
         if (model.transfers.size > 3) Text("+ ${model.transfers.size - 3} more", style = MaterialTheme.typography.bodySmall)
@@ -175,16 +222,52 @@ private fun TransferRow(t: Transfer, model: AppModel) {
     Column(Modifier.padding(vertical = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(t.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-            if (t.state == TransferState.Running) TextButton({ model.cancel(t) }) { Text("Cancel") }
+            if (t.state == TransferState.Running || t.state == TransferState.Waiting) TextButton({ model.cancel(t) }) { Text("Cancel") }
         }
         when (t.state) {
+            TransferState.Waiting -> Text("Waiting…", style = MaterialTheme.typography.bodySmall)
             TransferState.Running -> {
                 LinearProgressIndicator(progress = { if (t.total > 0) (t.done.toFloat() / t.total).coerceIn(0f, 1f) else 0f }, Modifier.fillMaxWidth())
-                Text("${fmtBytes(t.done)} of ${fmtBytes(t.total)}", style = MaterialTheme.typography.bodySmall)
+                Text(if (t.upload && t.done == 0L) "Preparing…" else "${fmtBytes(t.done)} of ${fmtBytes(t.total)}", style = MaterialTheme.typography.bodySmall)
             }
-            TransferState.Done -> Text("Saved", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+            TransferState.Done -> Text(if (t.upload) "Uploaded" else "Saved", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
             TransferState.Cancelled -> Text("Cancelled", style = MaterialTheme.typography.bodySmall)
             TransferState.Failed -> Text(t.error ?: "Failed", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
     }
+}
+
+@Composable
+fun NameDialog(title: String, label: String, initial: String, action: String, onDismiss: () -> Unit, onDone: (String) -> Unit) {
+    var text by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { OutlinedTextField(text, { text = it }, label = { Text(label) }, singleLine = true) },
+        confirmButton = { TextButton({ onDone(text) }, enabled = text.isNotBlank()) { Text(action) } },
+        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** A list of folders to choose from, for moving things or placing shared files. */
+@Composable
+fun FolderPicker(folders: List<String>, title: String, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                items(folders) { f ->
+                    Text(
+                        if (f == "/") "My drive" else f.removePrefix("/"),
+                        Modifier.fillMaxWidth().clickable { onPick(f) }.padding(vertical = 12.dp),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+    )
 }

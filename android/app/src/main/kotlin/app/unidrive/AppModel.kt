@@ -8,7 +8,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.unidrive.engine.AlreadyExistsException
 import app.unidrive.engine.AuthExpiredException
+import app.unidrive.engine.FileSource
+import app.unidrive.engine.InvalidPathException
+import app.unidrive.engine.Paths
+import app.unidrive.engine.PoolEditor
 import app.unidrive.engine.CancelledException
 import app.unidrive.engine.Codes
 import app.unidrive.engine.ConnectedPool
@@ -29,6 +34,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
@@ -40,11 +46,12 @@ sealed interface Stage {
     data object Ready : Stage
 }
 
-enum class TransferState { Running, Done, Failed, Cancelled }
+enum class TransferState { Waiting, Running, Done, Failed, Cancelled }
 
-class Transfer(val id: Int, val name: String, val total: Long) {
+class Transfer(val id: Int, val name: String, total: Long, val upload: Boolean = false) {
+    var total by mutableStateOf(total)
     var done by mutableStateOf(0L)
-    var state by mutableStateOf(TransferState.Running)
+    var state by mutableStateOf(if (upload) TransferState.Waiting else TransferState.Running)
     var error by mutableStateOf<String?>(null)
 }
 
@@ -184,14 +191,18 @@ class AppModel(private val app: Application) {
             progress = { stage = Stage.Working(it) },
         )
         pool = connected
+        editor = PoolEditor(connected.master, connected.accounts)
         read(connected)
         stage = Stage.Ready
     }
 
+    @Synchronized
     private fun read(p: ConnectedPool) {
         val r = PoolScanner.scan(p.accounts, p.master) { stage = if (stage is Stage.Ready) stage else Stage.Working(it) }
         scan = r
-        tree = FileTree.build(r.files, p.accounts.associate { it.id to it.label })
+        // A folder that now has files in it is a real folder: stop remembering it as empty.
+        if (emptyFolders.removeAll { f -> r.files.any { it.path.size > f.size && it.path.subList(0, f.size) == f } }) saveFolders()
+        tree = FileTree.build(r.files, p.accounts.associate { it.id to it.label }, emptyFolders)
     }
 
     /** Looks at the drives again (other devices may have added or changed files). */
@@ -212,7 +223,8 @@ class AppModel(private val app: Application) {
 
     fun signOut() {
         vault.clear()
-        pool = null; scan = null; tree = null; transfers.clear()
+        pool = null; scan = null; tree = null; editor = null; transfers.clear(); shared = emptyList()
+        emptyFolders.clear(); saveFolders()
         message = null
         stage = Stage.Setup
     }
@@ -251,6 +263,175 @@ class AppModel(private val app: Application) {
         }
     }
 
-    fun cancel(t: Transfer) { if (t.state == TransferState.Running) t.state = TransferState.Cancelled }
-    fun clearFinished() { transfers.removeAll { it.state != TransferState.Running } }
+    fun cancel(t: Transfer) { if (t.state == TransferState.Running || t.state == TransferState.Waiting) t.state = TransferState.Cancelled }
+    fun clearFinished() { transfers.removeAll { it.state != TransferState.Running && it.state != TransferState.Waiting } }
+
+    // ------------------------------------------------------------------ changes to the pool
+
+    /** Files shared into the app from another app, waiting for the person to pick a folder. */
+    var shared by mutableStateOf<List<Uri>>(emptyList())
+
+    private val uploads = java.util.concurrent.Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+    private val pendingUploads = AtomicInteger(0)
+    private val folderPrefs = app.getSharedPreferences("folders", android.content.Context.MODE_PRIVATE)
+    private var editor: PoolEditor? = null
+
+    /** Folders with nothing in them yet. The drives only know folders through files, so we remember these. */
+    private val emptyFolders = linkedSetOf<List<String>>().apply {
+        folderPrefs.getStringSet("empty", emptySet())?.forEach { runCatching { Paths.split(it) }.getOrNull()?.let(::add) }
+    }
+
+    private fun saveFolders() = folderPrefs.edit().putStringSet("empty", emptyFolders.map { Paths.join(it) }.toSet()).apply()
+
+    private fun rebuildTree() {
+        val p = pool ?: return
+        val r = scan ?: return
+        tree = FileTree.build(r.files, p.accounts.associate { it.id to it.label }, emptyFolders)
+    }
+
+    private fun fail(e: Exception): String = (e as? UniDriveException)?.message ?: "Something went wrong: ${e.message}"
+
+    fun newFolder(parent: String, name: String) {
+        message = null
+        try {
+            val parts = Paths.split(parent) + Paths.validateName(name.trim())
+            val t = tree ?: return
+            if (t.exists(Paths.join(parts))) throw AlreadyExistsException("'${Paths.join(parts)}' already exists.")
+            if (parts.size > 1 && !t.isDir(Paths.join(parts.dropLast(1)))) throw InvalidPathException("That location is a file.")
+            emptyFolders += parts
+            saveFolders()
+            rebuildTree()
+        } catch (e: UniDriveException) { message = e.message }
+    }
+
+    private fun displayInfo(uri: Uri): Pair<String, Long> {
+        var name = uri.lastPathSegment?.substringAfterLast('/') ?: "file"
+        var size = -1L
+        runCatching {
+            app.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    c.getString(0)?.let { name = it }
+                    if (!c.isNull(1)) size = c.getLong(1)
+                }
+            }
+        }
+        // A name the pool accepts: no slashes or control characters, no edge whitespace.
+        name = name.replace(Regex("[/\\\u0000-\u001f\u007f]"), "_").trim().ifEmpty { "file" }
+        if (name.toByteArray().size > Paths.MAX_NAME_BYTES) name = name.take(100)
+        return name to size
+    }
+
+    /** "photo.jpg" -> "photo (1).jpg" until nothing is there. */
+    private fun freeName(t: FileTree?, folder: List<String>, name: String): String {
+        if (t == null) return name
+        var n = name
+        var i = 1
+        val dot = name.lastIndexOf('.').takeIf { it > 0 } ?: name.length
+        while (t.exists(Paths.join(folder + n))) n = name.substring(0, dot) + " (${i++})" + name.substring(dot)
+        return n
+    }
+
+    /** Stores the chosen files in [folder]. They go one at a time; each shows in the transfers list. */
+    fun upload(uris: List<Uri>, folder: String) {
+        val p = pool ?: return
+        val ed = editor ?: return
+        message = null
+        val dir = try { Paths.split(folder) } catch (e: UniDriveException) { message = e.message; return }
+        val taken = mutableSetOf<String>()
+        for (uri in uris) {
+            val (raw, size) = displayInfo(uri)
+            var name = freeName(tree, dir, raw)
+            while (!taken.add(name)) name = freeName(tree, dir, name + "_")
+            val t = Transfer(nextTransfer++, name, maxOf(size, 0L), upload = true)
+            transfers.add(0, t)
+            pendingUploads.incrementAndGet()
+            scope.launch(uploads) {
+                try {
+                    if (t.state == TransferState.Cancelled) return@launch
+                    t.state = TransferState.Running
+                    keepAlive("Uploading ${t.name}…") { uploadOne(ed, uri, dir + t.name, t) }
+                    t.state = TransferState.Done
+                } catch (e: CancelledException) {
+                    t.state = TransferState.Cancelled
+                } catch (e: Exception) {
+                    t.state = TransferState.Failed
+                    t.error = fail(e)
+                } finally {
+                    if (pendingUploads.decrementAndGet() == 0) {
+                        // Every upload is done: look at the drives once, so the new files show up.
+                        runCatching { keepAlive("Refreshing…") { read(p) } }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun uploadOne(ed: PoolEditor, uri: Uri, dest: List<String>, t: Transfer) {
+        // Copy first: a drive may ask for any part of a piece again after a hiccup, and a content
+        // link can only be read once, front to back.
+        val tmp = java.io.File(app.cacheDir, "up-${t.id}")
+        try {
+            app.contentResolver.openInputStream(uri)?.use { input ->
+                tmp.outputStream().use { out ->
+                    val buf = ByteArray(256 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        if (t.state == TransferState.Cancelled) throw CancelledException()
+                    }
+                }
+            } ?: throw UniDriveException("Could not open this file.")
+            FileSource(tmp).use { src ->
+                t.total = src.size
+                var last = 0L
+                ed.put(dest, src) { done, total ->
+                    val now = System.currentTimeMillis()
+                    if (now - last > 150 || done == total) { last = now; t.done = done }
+                    if (t.state == TransferState.Cancelled) throw CancelledException()
+                }
+            }
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    /** Moves or renames [entry]. [to] is its new full path, or an existing folder to move it into. */
+    fun move(entry: Entry, to: String) = change("Moving ${entry.name}…") { ed, t ->
+        val final = Paths.split(ed.move(t, entry.path, to))
+        val old = Paths.split(entry.path)
+        // Empty folders inside what moved go along with it.
+        val moved = emptyFolders.filter { it.size >= old.size && it.subList(0, old.size) == old }
+        emptyFolders.removeAll(moved.toSet())
+        emptyFolders.addAll(moved.map { final + it.drop(old.size) })
+        if (entry.isDir && t.filesUnder(entry.path).isEmpty()) emptyFolders += final
+        saveFolders()
+    }
+
+    fun rename(entry: Entry, newName: String) {
+        val parent = Paths.split(entry.path).dropLast(1)
+        try { move(entry, Paths.join(parent + Paths.validateName(newName.trim()))) } catch (e: UniDriveException) { message = e.message }
+    }
+
+    fun delete(entry: Entry) = change("Deleting ${entry.name}…") { ed, t ->
+        ed.remove(t, entry.path)
+        val gone = Paths.split(entry.path)
+        emptyFolders.removeAll { it.size >= gone.size && it.subList(0, gone.size) == gone }
+        saveFolders()
+    }
+
+    private fun change(text: String, block: (PoolEditor, FileTree) -> Unit) {
+        val p = pool ?: return
+        val ed = editor ?: return
+        val t = tree ?: return
+        message = null
+        scope.launch {
+            try {
+                keepAlive(text) { block(ed, t); read(p) }
+            } catch (e: Exception) {
+                message = fail(e)
+                runCatching { keepAlive("Refreshing…") { read(p) } }   // show what really happened
+            }
+        }
+    }
 }
