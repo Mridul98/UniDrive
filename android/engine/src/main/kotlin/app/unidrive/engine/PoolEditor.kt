@@ -26,15 +26,17 @@ class PoolEditor(
     /** Space left alone on every drive for the owner's other things (the desktop reserves 200 MiB). */
     private val reserveBytes: Long = 200L * 1024 * 1024,
     private val clock: () -> Double = { System.currentTimeMillis() / 1000.0 },
+    /** Accounts new files must not be placed on (paused on this device). Reading and deleting still work. */
+    private val paused: () -> Set<String> = { emptySet() },
 ) {
     private val byId = accounts.associateBy { it.id }
     private val inflight = HashMap<String, Long>()
 
     // ------------------------------------------------------------ placement
     private fun freeSpace(): Map<String, Long> {
-        if (accounts.isEmpty()) throw InsufficientSpaceException("No storage accounts are connected yet.")
+        if (accounts.none { it.id !in paused() }) throw InsufficientSpaceException("No storage accounts are connected yet, or all of them are paused.")
         val out = LinkedHashMap<String, Long>()
-        for (a in accounts) {
+        for (a in accounts.filter { it.id !in paused() }) {
             try { out[a.id] = a.backend.quota().free(reserveBytes) }
             catch (e: CancelledException) { throw e }
             catch (e: AuthExpiredException) { throw e }
@@ -71,6 +73,7 @@ class PoolEditor(
     @Synchronized
     private fun planOn(accountId: String, size: Long): List<Triple<String, Long, Long>> {
         val acct = byId[accountId] ?: throw NotFoundException("That account is not connected.")
+        if (accountId in paused()) throw InsufficientSpaceException("'${acct.label}' is paused. Resume it to store files there.")
         if (size == 0L) return emptyList()
         val free = try { acct.backend.quota().free(reserveBytes) }
         catch (e: CancelledException) { throw e }
