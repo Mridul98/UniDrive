@@ -390,14 +390,68 @@ desktop/             Electron + React desktop app (src/main, src/renderer, elect
 
 ## Android
 
+UniDrive also runs on Android. It opens the same encrypted pool as the desktop app, so files you
+add on one device show up on the other.
+
+<p>
+  <img src="docs/screenshots/android-signin.png" width="200" alt="Android sign-in screen with Scan QR code">
+  <img src="docs/screenshots/android-guide-1.png" width="200" alt="Google setup, step 1">
+  <img src="docs/screenshots/android-guide-3.png" width="200" alt="Google setup, step 3">
+</p>
+
+### Install
+
+Download `UniDrive-<version>.apk` from the [latest release](../../releases/latest), open it on the
+phone and allow "install unknown apps" for the browser or file manager you used. Updates install
+over the old version as long as they are signed with the same key.
+
+### Sign in on the phone
+
+You sign in to **one** Google account. UniDrive finds the rest of your pool by itself, so you do
+not sign in to each account.
+
+1. **On a computer where UniDrive is set up**, open **Settings → Pair another computer** and tap
+   **Show code**. A QR code appears next to the pairing code.
+2. **On the phone**, tap **Scan QR code** and point the camera at it. (Scanning uses Google Play
+   services and needs no camera permission. Without Play services, copy the code, send it to the
+   phone and tap **Or paste from clipboard**.)
+3. Tap **Sign in with Google** and choose one account from your pool.
+
+The pairing code unlocks all your files, so show it only to your own devices, and hide it again
+when you are done.
+
+### Don't have a Google client yet? Use the guided setup
+
+A pairing code already carries your Google sign-in client. If you start from a passphrase on a
+phone and have no client yet, tap **Use my passphrase instead**, then **I don't have a client yet**.
+The app walks you through the same five steps as the desktop app, opening each Google page and
+giving you the exact values to copy:
+
+| Step | What you do |
+| --- | --- |
+| 1. Create a project | Open Google Cloud and create a project named `UniDrive`. |
+| 2. Turn on the Drive API | Enable the Google Drive API for that project. |
+| 3. Set up the consent screen | App name `UniDrive`, your own email, audience **External** (or **Internal** for a company Workspace), the `drive.file` scope, and your Gmail addresses as test users. |
+| 4. Create the sign-in client | Create an OAuth client of type **Desktop app** and download its JSON. |
+| 5. Give the file to UniDrive | Choose the downloaded `client_secret….json`. The app checks it and fills in your client ID and secret. |
+
+<p>
+  <img src="docs/screenshots/android-guide-3.png" width="200" alt="Step 3: consent screen values to copy">
+  <img src="docs/screenshots/android-guide-4.png" width="200" alt="Step 4: create the OAuth client">
+  <img src="docs/screenshots/android-guide-5.png" width="200" alt="Step 5: choose the downloaded file">
+</p>
+
+Only a **Desktop app** client works. The app refuses a Web application client and any file that
+points sign-in at a non-Google server. While the Google app is in Testing mode, sign-ins expire
+after 7 days; tap **Publish app** under Audience in Google Auth Platform to stop that.
+
+### For developers
+
 The Android app lives in `android/` (Kotlin engine in `android/engine`, Jetpack Compose app in
-`android/app`). It reads and writes the same encrypted pool as the desktop app: the byte-level
-formats are in `spec/FORMATS.md`, and both engines are tested against the same golden vectors and
-against each other's output (`./gradlew :engine:test` in `android/`, then `uv run pytest`).
+`android/app`). The byte-level formats are in `spec/FORMATS.md`, and both engines are tested
+against the same golden vectors and against each other's output (`./gradlew :engine:test` in
+`android/`, then `uv run pytest`).
 
 Its version is the desktop app's version (`desktop/package.json`), and a release builds a signed
 `UniDrive-<version>.apk` next to the desktop installers. Signing needs the repository secrets
 described at the top of `.github/workflows/android-installer.yml`.
-
-To install the APK, open it on the phone and allow "install unknown apps" for the browser or file
-manager you used. Updates install over the old version as long as they are signed with the same key.
