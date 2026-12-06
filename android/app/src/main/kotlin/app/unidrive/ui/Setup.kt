@@ -103,12 +103,28 @@ fun SetupScreen(model: AppModel) {
         if (byCode) {
             val clipboard = androidx.compose.ui.platform.LocalContext.current.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
             OutlinedTextField(code, { code = it }, Modifier.fillMaxWidth(), label = { Text("Pairing code") }, minLines = 3, maxLines = 5)
+            val context = androidx.compose.ui.platform.LocalContext.current
+            var scanNote by rememberSaveable { mutableStateOf<String?>(null) }
+            // The scanner is a Google Play services screen, so it needs no camera permission here.
+            Button(
+                onClick = {
+                    scanNote = null
+                    val options = com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions.Builder()
+                        .setBarcodeFormats(com.google.mlkit.vision.barcode.common.Barcode.FORMAT_QR_CODE).build()
+                    com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(context, options).startScan()
+                        .addOnSuccessListener { b -> b.rawValue?.trim()?.takeIf { it.startsWith("UD") }?.let { code = it } ?: run { scanNote = "That QR code is not a UniDrive pairing code." } }
+                        .addOnCanceledListener { }
+                        .addOnFailureListener { scanNote = "Scanning isn't available on this phone. Paste the code instead." }
+                },
+                Modifier.fillMaxWidth(),
+            ) { Ic(app.unidrive.R.drawable.ic_scan, size = 18.dp); Spacer(Modifier.width(8.dp)); Text("Scan QR code") }
+            scanNote?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             OutlinedButton({ clipboard.primaryClip?.getItemAt(0)?.text?.toString()?.let { code = it.trim() } }) {
-                Ic(app.unidrive.R.drawable.ic_paste, size = 18.dp); Spacer(Modifier.width(8.dp)); Text("Paste from clipboard")
+                Ic(app.unidrive.R.drawable.ic_paste, size = 18.dp); Spacer(Modifier.width(8.dp)); Text("Or paste from clipboard")
             }
             Expandable("Where do I get a code?") {
-                Step(1, "On a computer where UniDrive is set up, open Settings and copy the pairing code. Use the longer one that starts with UD2-.")
-                Step(2, "Send it to this phone (a message to yourself works) and paste it above.")
+                Step(1, "On a computer where UniDrive is set up, open Settings and choose Pair another computer, then Show code. A QR code appears.")
+                Step(2, "Tap Scan QR code here and point the camera at it. Or copy the code, send it to this phone and paste it above.")
                 Step(3, "Sign in to one Google account from your pool. UniDrive connects the rest.")
             }
         } else {
