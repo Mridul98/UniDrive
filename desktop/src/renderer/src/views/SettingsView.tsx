@@ -1,3 +1,4 @@
+import QRCode from 'qrcode'
 import { useEffect, useState, type ReactNode } from 'react'
 import { ApiError } from '../api'
 import { useStore } from '../store'
@@ -22,6 +23,22 @@ export function ShowCodeModal({
   const [code, setCode] = useState<string | null>(null)
   const [shown, setShown] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [qr, setQr] = useState<string | null>(null)
+
+  // The QR code is drawn on this computer only while the code is shown, and dropped when hidden.
+  useEffect(() => {
+    if (!code || !shown) {
+      setQr(null)
+      return
+    }
+    let live = true
+    QRCode.toDataURL(code, { errorCorrectionLevel: 'M', margin: 2, width: 260 })
+      .then((url) => live && setQr(url))
+      .catch(() => live && setQr(null))
+    return () => {
+      live = false
+    }
+  }, [code, shown])
 
   useEffect(() => {
     if (!api) return
@@ -97,6 +114,12 @@ export function ShowCodeModal({
       ) : (
         <div className="pair-code" aria-live="polite">
           {code === null ? 'Loading…' : shown ? code : '•••• •••• •••• •••• •••• •••• ••••'}
+        </div>
+      )}
+      {qr && (
+        <div className="pair-qr">
+          <img src={qr} width={260} height={260} alt="QR code of the pairing code" />
+          <span>On a phone: open UniDrive, choose Scan QR code.</span>
         </div>
       )}
       <div className="pair-actions">
