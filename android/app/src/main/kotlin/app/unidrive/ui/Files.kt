@@ -1,0 +1,190 @@
+package app.unidrive.ui
+
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import app.unidrive.AppModel
+import app.unidrive.Transfer
+import app.unidrive.TransferState
+import app.unidrive.engine.Entry
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FilesScreen(model: AppModel) {
+    val tree = model.tree ?: return
+    var path by remember { mutableStateOf(listOf<String>()) }
+    var query by remember { mutableStateOf("") }
+    var picked by remember { mutableStateOf<Entry?>(null) }
+    var pendingSave by remember { mutableStateOf<Entry?>(null) }
+
+    val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri: Uri? ->
+        val e = pendingSave
+        pendingSave = null
+        if (uri != null && e != null) model.download(e, uri)
+    }
+
+    val here = "/" + path.joinToString("/")
+    val searching = query.isNotBlank()
+    val entries = remember(tree, path, query) {
+        if (searching) tree.search(query) else runCatching { tree.ls(here) }.getOrDefault(emptyList())
+    }
+    BackHandler(enabled = searching || path.isNotEmpty()) { if (searching) query = "" else path = path.dropLast(1) }
+
+    Column(Modifier.fillMaxSize()) {
+        OutlinedTextField(
+            query, { query = it }, Modifier.fillMaxWidth().padding(12.dp, 8.dp), singleLine = true,
+            placeholder = { Text("Search files and folders") },
+            trailingIcon = { if (searching) TextButton({ query = "" }) { Text("Clear") } },
+        )
+        if (!searching) Breadcrumbs(path) { path = path.take(it) }
+        else Text("${entries.size} result${if (entries.size == 1) "" else "s"}", Modifier.padding(16.dp, 4.dp), style = MaterialTheme.typography.labelMedium)
+        HorizontalDivider()
+
+        if (entries.isEmpty()) {
+            Box(Modifier.fillMaxSize(), Alignment.Center) {
+                Text(
+                    when {
+                        searching -> "Nothing matches “$query”."
+                        tree.fileCount == 0 -> "No files in this pool yet."
+                        else -> "This folder is empty."
+                    },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            LazyColumn(Modifier.fillMaxSize()) {
+                items(entries, key = { it.path }) { e ->
+                    EntryRow(e, showPath = searching) {
+                        if (e.isDir) { query = ""; path = e.path.split('/').filter { it.isNotEmpty() } } else picked = e
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                }
+            }
+        }
+    }
+
+    picked?.let { e ->
+        ModalBottomSheet(onDismissRequest = { picked = null }) {
+            Column(Modifier.padding(24.dp, 0.dp, 24.dp, 32.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(e.name, style = MaterialTheme.typography.titleLarge)
+                Text("${fmtBytes(e.size)} · ${e.category ?: ""} · ${fmtDate(e.modified)}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Stored on", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
+                e.copies.forEachIndexed { i, labels ->
+                    Text(
+                        (if (e.copies.size > 1) "Copy ${i + 1}: " else "") + labels.joinToString(", "),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                if (e.copies.size > 1 || e.copies.firstOrNull()?.size.let { it != null && it > 1 }) {
+                    Text(
+                        if (e.copies.size > 1) "Each copy is a full backup." else "This file is split across these accounts.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Button({ pendingSave = e; picked = null; saver.launch(e.name) }, Modifier.fillMaxWidth().padding(top = 12.dp)) { Text("Download") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Breadcrumbs(path: List<String>, go: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(8.dp, 0.dp), verticalAlignment = Alignment.CenterVertically) {
+        TextButton({ go(0) }) { Text("My drive") }
+        path.forEachIndexed { i, p ->
+            Text("›", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TextButton({ go(i + 1) }) { Text(p, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+    }
+}
+
+@Composable
+private fun EntryRow(e: Entry, showPath: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(16.dp, 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        val color = if (e.isDir) MaterialTheme.colorScheme.primary else CategoryColors[e.category] ?: CategoryColors.getValue("Other")
+        Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(color.copy(alpha = 0.15f)), Alignment.Center) {
+            Text(if (e.isDir) "📁" else "📄")
+        }
+        Column(Modifier.weight(1f)) {
+            Text(e.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+            val sub = buildString {
+                if (showPath) append(e.path.substringBeforeLast('/').ifEmpty { "/" }).append(" · ")
+                append(fmtBytes(e.size))
+                val d = fmtDate(e.modified); if (d.isNotEmpty()) append(" · ").append(d)
+            }
+            Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (!e.isDir && e.locations.size > 1) {
+            Text("${e.locations.size} drives", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+fun TransfersPanel(model: AppModel) {
+    if (model.transfers.isEmpty()) return
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(12.dp, 8.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Transfers", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+            if (model.transfers.any { it.state != TransferState.Running }) TextButton(model::clearFinished) { Text("Clear finished") }
+        }
+        model.transfers.take(3).forEach { TransferRow(it, model) }
+        if (model.transfers.size > 3) Text("+ ${model.transfers.size - 3} more", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun TransferRow(t: Transfer, model: AppModel) {
+    Column(Modifier.padding(vertical = 4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(t.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+            if (t.state == TransferState.Running) TextButton({ model.cancel(t) }) { Text("Cancel") }
+        }
+        when (t.state) {
+            TransferState.Running -> {
+                LinearProgressIndicator(progress = { if (t.total > 0) (t.done.toFloat() / t.total).coerceIn(0f, 1f) else 0f }, Modifier.fillMaxWidth())
+                Text("${fmtBytes(t.done)} of ${fmtBytes(t.total)}", style = MaterialTheme.typography.bodySmall)
+            }
+            TransferState.Done -> Text("Saved", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+            TransferState.Cancelled -> Text("Cancelled", style = MaterialTheme.typography.bodySmall)
+            TransferState.Failed -> Text(t.error ?: "Failed", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
+    }
+}
