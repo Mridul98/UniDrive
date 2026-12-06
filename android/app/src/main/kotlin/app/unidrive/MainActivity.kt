@@ -8,10 +8,12 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import app.unidrive.ui.UniDriveRoot
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        val splash = installSplashScreen()   // must run before super.onCreate
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val model = (application as UniDriveApp).model
@@ -20,6 +22,8 @@ class MainActivity : ComponentActivity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
         model.start()
+        // Hold the splash until the app knows which screen to show (a moment: it only reads the saved sign-in).
+        splash.setKeepOnScreenCondition { model.stage == app.unidrive.Stage.Loading }
         if (savedInstanceState == null) takeShared(intent)
         setContent { UniDriveRoot(model) }
     }

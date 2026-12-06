@@ -2,4 +2,6 @@
 <resources>
     <!-- The launcher icon's backdrop: the pale tone at the edge of the logo art. -->
     <color name="ic_launcher_background">#F3F5F8</color>
+    <!-- The splash screen's backdrop: same pale tone as the logo art, so the logo sits on it seamlessly. -->
+    <color name="splash_background">#F3F5F8</color>
 </resources>

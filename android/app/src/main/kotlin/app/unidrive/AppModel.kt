@@ -50,7 +50,8 @@ import okhttp3.OkHttpClient
 sealed interface Stage {
     data object Loading : Stage
     data object Setup : Stage
-    data class Working(val text: String) : Stage
+    /** Busy. [cancellable] is true only while waiting for the person to sign in. */
+    data class Working(val text: String, val cancellable: Boolean = false) : Stage
     data object Ready : Stage
 }
 
@@ -175,7 +176,7 @@ class AppModel(private val app: Application) {
                 Triple(proof.clientId.trim(), proof.clientSecret.trim(), null)
             }
         }
-        stage = Stage.Working("Waiting for you to sign in to Google in the browser…")
+        stage = Stage.Working("Waiting for you to sign in to Google in the browser…", cancellable = true)
         val creds = OAuthLoopback(clientId, clientSecret, { url ->
             app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }, http).signIn(cancelSignIn)
