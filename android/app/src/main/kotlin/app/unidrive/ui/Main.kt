@@ -50,6 +50,11 @@ private val tabs = listOf("Files", "Accounts", "Settings")
 @Composable
 private fun Home(model: AppModel) {
     var tab by remember { mutableIntStateOf(0) }
+    if (model.shared.isNotEmpty()) {
+        FolderPicker(model.tree?.folders() ?: listOf("/"), "Upload ${model.shared.size} file${if (model.shared.size == 1) "" else "s"} to…", { model.shared = emptyList() }) {
+            model.upload(model.shared, it); model.shared = emptyList(); tab = 0
+        }
+    }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(16.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("UniDrive", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))

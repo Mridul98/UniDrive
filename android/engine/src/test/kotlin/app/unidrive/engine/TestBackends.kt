@@ -19,16 +19,18 @@ class MemoryBackend(val name: String = "mem") : StorageBackend {
     var failWith: UniDriveException? = null
     var downloads = 0
     var clock = 1_700_000_000.0
+    var capacity: Long = 1L shl 40
 
     private fun check() { failWith?.let { throw it } }
 
-    override fun quota() = Quota(1L shl 40, objects.values.sumOf { it.data.size.toLong() })
+    override fun quota() = Quota(capacity, objects.values.sumOf { it.data.size.toLong() })
 
     override fun upload(source: ByteSource, properties: Map<String, String>, description: String, progress: (Long) -> Unit): String {
         check()
         val id = UUID.randomUUID().toString().replace("-", "")
-        objects[id] = Obj(id, source.read(0, source.size.toInt()), properties, description, clock++)
-        progress(source.size)
+        val data = source.read(0, source.size.toInt())
+        progress(source.size)   // like a real upload, a cancel here means nothing was stored
+        objects[id] = Obj(id, data, properties, description, clock++)
         return id
     }
 
