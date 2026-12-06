@@ -45,7 +45,7 @@ fun UniDriveRoot(model: AppModel) {
     }
 }
 
-private val tabs = listOf("Files", "Accounts", "Settings")
+private val tabs = listOf("Files", "Storage", "Accounts", "Settings")
 
 @Composable
 private fun Home(model: AppModel) {
@@ -65,14 +65,15 @@ private fun Home(model: AppModel) {
         Box(Modifier.weight(1f)) {
             when (tab) {
                 0 -> FilesScreen(model)
-                1 -> AccountsScreen(model)
+                1 -> StorageScreen(model)
+                2 -> AccountsScreen(model)
                 else -> SettingsScreen(model)
             }
         }
         TransfersPanel(model)
         NavigationBar {
             tabs.forEachIndexed { i, name ->
-                NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = { Text(listOf("🗂️", "👥", "⚙️")[i]) }, label = { Text(name) })
+                NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = { Text(listOf("🗂️", "📊", "👥", "⚙️")[i]) }, label = { Text(name) })
             }
         }
     }
@@ -89,8 +90,21 @@ private fun AccountsScreen(model: AppModel) {
         items(pool.accounts, key = { it.id }) { a ->
             Column(Modifier.fillMaxWidth().padding(16.dp, 8.dp)) {
                 Text(a.label, style = MaterialTheme.typography.bodyLarge)
-                val files = scan?.files?.count { f -> f.copies.any { c -> c.any { it.accountId == a.id } } } ?: 0
-                Text("Holds part of $files file${if (files == 1) "" else "s"}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val d = model.usage?.drives?.firstOrNull { it.id == a.id }
+                if (d == null) Text("Reading…", style = MaterialTheme.typography.bodySmall)
+                else {
+                    if (d.status == "ok") DriveMeter(d, Modifier.padding(vertical = 6.dp))
+                    else Text(d.message.ifEmpty { "Can't reach this drive right now." }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    Text(
+                        (if (d.status == "ok") (if (d.total == null) "${fmtBytes(d.used ?: 0)} used · " else "${fmtBytes(d.free ?: 0)} free · ") else "") +
+                            "holds part of ${d.files} file${if (d.files == 1) "" else "s"}",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (d.onlyHere > 0) Text(
+                        "${d.onlyHere} file${if (d.onlyHere == 1) " exists" else "s exist"} only here: if this account is lost, ${if (d.onlyHere == 1) "it is" else "they are"} lost. Keep a second copy from the file's details.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         }
@@ -124,10 +138,37 @@ private fun SettingsScreen(model: AppModel) {
             "Your key and Google sign-in are kept in this phone's secure storage. Signing out removes them from this phone only; your files and other computers are not affected.",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        PairingCodeCard(model)
         Button(model::signOut) { Text("Sign out of this phone") }
         model.pool?.devices?.takeIf { it.isNotEmpty() }?.let { devs ->
             Text("Computers using this pool", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
             devs.forEach { Text("${it.name.ifEmpty { "Unnamed" }} (${it.platform})", style = MaterialTheme.typography.bodyMedium) }
+        }
+    }
+}
+
+@Composable
+private fun PairingCodeCard(model: AppModel) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var code by remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    Text("Set up another device", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+    Text(
+        "This code opens your pool on a new phone or computer. Anyone who has it can read your files, so only send it to yourself, and don't post it anywhere.",
+        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    model.keyFingerprint()?.let { Text("Key fingerprint: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    if (code == null) OutlinedButton({ code = model.pairingCode() }) { Text("Show pairing code") }
+    else {
+        androidx.compose.foundation.text.selection.SelectionContainer { Text(code!!, style = MaterialTheme.typography.bodyMedium) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton({
+                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("UniDrive pairing code", code).apply {
+                    // Keeps the code out of the clipboard preview and history where Android allows it.
+                    description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+                })
+            }) { Text("Copy") }
+            OutlinedButton({ code = null }) { Text("Hide") }
         }
     }
 }

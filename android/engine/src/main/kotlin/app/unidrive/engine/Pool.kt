@@ -21,6 +21,8 @@ data class Piece(
     val length: Long,
     val sha256: String,
     val encrypted: Boolean,
+    /** The copy number written on the drive (copies of one file have distinct numbers). */
+    val copy: Int = 0,
 )
 
 /** A file as found on the drives. [copies] each cover the whole file, pieces ordered by offset. */
@@ -86,7 +88,7 @@ object PoolScanner {
                 expected += m.len
             }
             if (expected != size) null
-            else sorted.map { Piece(it.aid, it.rid, it.off, it.len, it.sha, it.enc) }
+            else sorted.map { Piece(it.aid, it.rid, it.off, it.len, it.sha, it.enc, it.copy.toIntOrNull() ?: 0) }
         }
     }
 

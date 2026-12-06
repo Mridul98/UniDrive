@@ -137,21 +137,7 @@ class PoolEditor(
         val total = size * plans.size
         val stored = mutableListOf<Pair<String, String>>()
         try {
-            for ((copy, plan) in plans.withIndex()) {
-                for ((aid, off, len) in plan) {
-                    val slice = SliceSource(source, off, len)
-                    val sha = sha256Of(slice)
-                    val base = copy * size + off
-                    val enc = PieceEncryptor(master, slice)
-                    val rid = byId.getValue(aid).backend.upload(
-                        enc,
-                        mapOf("ud_node" to nodeId, "ud_copy" to copy.toString(), "ud_off" to off.toString(),
-                            "ud_len" to len.toString(), "ud_enc" to "1"),
-                        description(dest, size, sha, pts),
-                    ) { sent -> progress(minOf(base + sent * len / maxOf(1L, enc.size), total), total) }
-                    stored += aid to rid
-                }
-            }
+            for ((copy, plan) in plans.withIndex()) storeCopy(nodeId, dest, source, plan, copy, pts, copy * size, total, stored, progress)
         } catch (e: Throwable) {
             deletePieces(stored)
             throw e
@@ -159,6 +145,70 @@ class PoolEditor(
             plans.forEach(::release)
         }
         existing?.let { deletePieces(it.copies.flatten().map { p -> p.accountId to p.remoteId }) }
+    }
+
+    /** Uploads one whole copy of [source] following [plan]; every stored piece is noted in [stored]. */
+    private fun storeCopy(
+        nodeId: String, dest: List<String>, source: ByteSource, plan: List<Triple<String, Long, Long>>, copy: Int,
+        pts: Double, baseBytes: Long, total: Long, stored: MutableList<Pair<String, String>>, progress: (Long, Long) -> Unit,
+    ) {
+        val size = source.size
+        for ((aid, off, len) in plan) {
+            val slice = SliceSource(source, off, len)
+            val sha = sha256Of(slice)
+            val base = baseBytes + off
+            val enc = PieceEncryptor(master, slice)
+            val rid = byId.getValue(aid).backend.upload(
+                enc,
+                mapOf("ud_node" to nodeId, "ud_copy" to copy.toString(), "ud_off" to off.toString(),
+                    "ud_len" to len.toString(), "ud_enc" to "1"),
+                description(dest, size, sha, pts),
+            ) { sent -> progress(minOf(base + sent * len / maxOf(1L, enc.size), total), total) }
+            stored += aid to rid
+        }
+    }
+
+    /**
+     * Keeps exactly one whole copy of [file] on each of [targets] (account ids). Copies already
+     * on a chosen drive stay, new ones are uploaded, and every other copy (split ones too) is
+     * removed once the new ones are safe. The file is read back through [reader] into [temp].
+     */
+    fun setLocations(
+        file: RemoteFile, targets: List<String>, reader: PoolReader, temp: File,
+        progress: (String) -> Unit = {}, bytes: (Long, Long) -> Unit = { _, _ -> },
+    ) {
+        val want = targets.distinct()
+        if (want.isEmpty()) throw InvalidPathException("Choose at least one account.")
+        want.forEach { if (it !in byId) throw NotFoundException("That account is not connected.") }
+        val whole = LinkedHashMap<String, Int>()      // account -> index in file.copies
+        file.copies.forEachIndexed { i, c -> c.map { it.accountId }.distinct().singleOrNull()?.let { whole.putIfAbsent(it, i) } }
+        val keep = want.mapNotNull { whole[it] }.toSet()
+        val add = want.filter { it !in whole }
+        val drop = file.copies.indices.filter { it !in keep }
+        val fresh = mutableListOf<Pair<String, String>>()
+        if (add.isNotEmpty()) {
+            progress("Reading the file…")
+            try {
+                val units = add.size + 1L          // one read, then one upload per new copy
+                reader.get(file, { temp.outputStream() }) { d, t -> bytes(d, t * units) }
+                FileSource(temp).use { src ->
+                    var next = (file.copies.flatten().maxOfOrNull { it.copy } ?: -1) + 1
+                    for ((n, t) in add.withIndex()) {
+                        progress("Copying to ${byId.getValue(t).label}…")
+                        val plan = planOn(t, src.size)
+                        try {
+                            storeCopy(file.nodeId, file.path, src, plan, next++, file.pathTime, 0L, src.size, fresh) { d, _ -> bytes(src.size * (n + 1) + d, src.size * units) }
+                        } finally { release(plan) }
+                    }
+                }
+            } catch (e: Throwable) {
+                deletePieces(fresh)
+                throw e
+            } finally {
+                temp.delete()
+            }
+        }
+        deletePieces(drop.flatMap { file.copies[it].map { p -> p.accountId to p.remoteId } })
     }
 
     /** Deletes every piece of [files] (all copies). Returns how many files went. */
