@@ -1,0 +1,9 @@
+version: 2
+
+# spec/ holds golden test vectors and a sample pool for checking that two engines agree.
+# They use the public test key 000102…1f (bytes 0 to 31), which protects nothing and is
+# never used for real data (see scripts/gen_spec.py). Scanners read it as a secret.
+secret:
+  ignored_paths:
+    - "spec/vectors/**"
+    - "spec/fixtures/**"
