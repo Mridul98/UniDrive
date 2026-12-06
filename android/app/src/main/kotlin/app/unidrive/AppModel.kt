@@ -14,6 +14,8 @@ import app.unidrive.engine.FileSource
 import app.unidrive.engine.InvalidPathException
 import app.unidrive.engine.Paths
 import app.unidrive.engine.PoolEditor
+import app.unidrive.engine.PoolUsage
+import app.unidrive.engine.Usage
 import app.unidrive.engine.CancelledException
 import app.unidrive.engine.Codes
 import app.unidrive.engine.ConnectedPool
@@ -81,6 +83,8 @@ class AppModel(private val app: Application) {
     var scan by mutableStateOf<ScanResult?>(null)
         private set
     var tree by mutableStateOf<FileTree?>(null)
+        private set
+    var usage by mutableStateOf<PoolUsage?>(null)
         private set
     var refreshing by mutableStateOf(false)
         private set
@@ -200,6 +204,7 @@ class AppModel(private val app: Application) {
     private fun read(p: ConnectedPool) {
         val r = PoolScanner.scan(p.accounts, p.master) { stage = if (stage is Stage.Ready) stage else Stage.Working(it) }
         scan = r
+        usage = runCatching { Usage.compute(p.accounts, r) }.getOrNull()
         // A folder that now has files in it is a real folder: stop remembering it as empty.
         if (emptyFolders.removeAll { f -> r.files.any { it.path.size > f.size && it.path.subList(0, f.size) == f } }) saveFolders()
         tree = FileTree.build(r.files, p.accounts.associate { it.id to it.label }, emptyFolders)
@@ -223,7 +228,7 @@ class AppModel(private val app: Application) {
 
     fun signOut() {
         vault.clear()
-        pool = null; scan = null; tree = null; editor = null; transfers.clear(); shared = emptyList()
+        pool = null; scan = null; tree = null; usage = null; editor = null; transfers.clear(); shared = emptyList()
         emptyFolders.clear(); saveFolders()
         message = null
         stage = Stage.Setup
@@ -413,12 +418,65 @@ class AppModel(private val app: Application) {
         try { move(entry, Paths.join(parent + Paths.validateName(newName.trim()))) } catch (e: UniDriveException) { message = e.message }
     }
 
-    fun delete(entry: Entry) = change("Deleting ${entry.name}…") { ed, t ->
-        ed.remove(t, entry.path)
-        val gone = Paths.split(entry.path)
-        emptyFolders.removeAll { it.size >= gone.size && it.subList(0, gone.size) == gone }
+    fun delete(entry: Entry) = deleteMany(listOf(entry))
+
+    fun deleteMany(entries: List<Entry>) = change(if (entries.size == 1) "Deleting ${entries[0].name}…" else "Deleting ${entries.size} items…") { ed, t ->
+        for (e in entries) {
+            ed.remove(t, e.path)
+            val gone = Paths.split(e.path)
+            emptyFolders.removeAll { it.size >= gone.size && it.subList(0, gone.size) == gone }
+        }
         saveFolders()
     }
+
+    /** Moves every one of [entries] into the folder [to]. */
+    fun moveMany(entries: List<Entry>, to: String) = change("Moving ${entries.size} items…") { ed, t ->
+        var tree = t
+        for (e in entries) {
+            val final = Paths.split(ed.move(tree, e.path, to))
+            val old = Paths.split(e.path)
+            val moved = emptyFolders.filter { it.size >= old.size && it.subList(0, old.size) == old }
+            emptyFolders.removeAll(moved.toSet())
+            emptyFolders.addAll(moved.map { final + it.drop(old.size) })
+            if (e.isDir && tree.filesUnder(e.path).isEmpty()) emptyFolders += final
+            // Later items must see what this move did, or two moves into one folder could clash unseen.
+            val r = scan ?: continue
+            tree = FileTree.build(r.files, pool!!.accounts.associate { it.id to it.label }, emptyFolders)
+        }
+        saveFolders()
+    }
+
+    /** Keeps one whole copy of the file on each of [accountIds], and nothing else. */
+    fun setLocations(entry: Entry, accountIds: List<String>) {
+        val p = pool ?: return
+        val ed = editor ?: return
+        val file = try { tree?.file(entry.path) ?: return } catch (e: UniDriveException) { message = e.message; return }
+        val t = Transfer(nextTransfer++, "Copies of ${entry.name}", file.size, upload = true)
+        transfers.add(0, t)
+        message = null
+        scope.launch(uploads) {
+            t.state = TransferState.Running
+            val tmp = java.io.File(app.cacheDir, "loc-${t.id}")
+            try {
+                keepAlive("Updating where ${entry.name} is stored…") {
+                    ed.setLocations(file, accountIds, PoolReader(p.master, p.accounts.associateBy { it.id }), tmp,
+                        bytes = { d, tot -> t.total = tot; t.done = d }) 
+                    read(p)
+                }
+                t.state = TransferState.Done
+            } catch (e: CancelledException) { t.state = TransferState.Cancelled
+            } catch (e: Exception) { t.state = TransferState.Failed; t.error = fail(e) }
+            finally { tmp.delete() }
+        }
+    }
+
+    /** The pairing code for another device. Only built when the person asks to see it. */
+    fun pairingCode(): String? {
+        val saved = vault.load() ?: return null
+        return Codes.pairingCode(Codes.masterOf(saved.keyText), saved.clientId to saved.clientSecret)
+    }
+
+    fun keyFingerprint(): String? = vault.load()?.let { Codes.fingerprint(Codes.masterOf(it.keyText)) }
 
     private fun change(text: String, block: (PoolEditor, FileTree) -> Unit) {
         val p = pool ?: return

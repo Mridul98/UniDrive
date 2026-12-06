@@ -188,3 +188,52 @@ class KotlinWritesForPythonTest {
         java.io.File(out, "expected.json").writeText(kotlinx.serialization.json.JsonObject(expected.mapValues { kotlinx.serialization.json.JsonPrimitive(it.value) }).toString())
     }
 }
+
+class LocationsAndUsageTest {
+    private val a = MemoryBackend("a"); private val b = MemoryBackend("b"); private val c = MemoryBackend("c")
+    private val master = PoolWriter.master
+    private val accounts = listOf(a, b, c).map { PoolAccount(it.name, it.name, it) }
+    private val editor = PoolEditor(master, accounts, reserveBytes = 0)
+    private val reader = PoolReader(master, accounts.associateBy { it.id })
+    private fun files() = PoolScanner.scan(accounts, master).files
+    private val tmp get() = java.io.File.createTempFile("loc", ".tmp")
+
+    @Test
+    fun `set locations adds a copy, keeps one, drops the rest`() {
+        val data = PoolWriter.bytes(400_000)
+        editor.put(listOf("f.bin"), ArraySource(data), targets = listOf("a"))
+        editor.setLocations(files().single(), listOf("a", "b"), reader, tmp)
+        var f = files().single()
+        assertEquals(2, f.copies.size)
+        assertEquals(setOf("a", "b"), f.copies.flatten().map { it.accountId }.toSet())
+        editor.setLocations(f, listOf("c"), reader, tmp)
+        f = files().single()
+        assertEquals(1, f.copies.size)
+        assertEquals("c", f.copies[0][0].accountId)
+        assertContentEquals(data, readAll(reader, f))
+        assertTrue(a.objects.isEmpty() && b.objects.isEmpty())
+    }
+
+    @Test
+    fun `set locations leaves everything alone if a copy cannot be made`() {
+        val data = PoolWriter.bytes(300_000)
+        editor.put(listOf("f.bin"), ArraySource(data), targets = listOf("a"))
+        b.capacity = 10
+        assertFailsWith<InsufficientSpaceException> { editor.setLocations(files().single(), listOf("b"), reader, tmp) }
+        assertContentEquals(data, readAll(reader, files().single()))
+    }
+
+    @Test
+    fun `usage counts files, types and files held only by one drive`() {
+        editor.put(listOf("v.mp4"), ArraySource(PoolWriter.bytes(300_000, 1)), targets = listOf("a"))
+        editor.put(listOf("d.pdf"), ArraySource(PoolWriter.bytes(100_000, 2)), targets = listOf("a", "b"))
+        val u = Usage.compute(accounts, PoolScanner.scan(accounts, master), 0)
+        assertEquals(2, u.files)
+        assertEquals(listOf("Videos", "Documents"), u.byType.map { it.category })
+        val da = u.drives.first { it.id == "a" }
+        assertEquals(2, da.files); assertEquals(1, da.onlyHere)
+        assertEquals(300_000L + 100_000L, da.unidriveBytes)
+        assertEquals(1, u.drives.first { it.id == "b" }.files)
+        assertEquals("/v.mp4", u.largest.first().first)
+    }
+}

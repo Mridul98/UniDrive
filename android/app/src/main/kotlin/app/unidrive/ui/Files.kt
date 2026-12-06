@@ -6,11 +6,14 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -61,6 +64,10 @@ fun FilesScreen(model: AppModel) {
     var moving by remember { mutableStateOf<Entry?>(null) }
     var deleting by remember { mutableStateOf<Entry?>(null) }
     var creating by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf(setOf<String>()) }
+    var bulkMoving by remember { mutableStateOf(false) }
+    var bulkDeleting by remember { mutableStateOf(false) }
+    var placing by remember { mutableStateOf<Entry?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
         if (uris.isNotEmpty()) model.upload(uris, "/" + path.joinToString("/"))
     }
@@ -76,7 +83,10 @@ fun FilesScreen(model: AppModel) {
     val entries = remember(tree, path, query) {
         if (searching) tree.search(query) else runCatching { tree.ls(here) }.getOrDefault(emptyList())
     }
-    BackHandler(enabled = searching || path.isNotEmpty()) { if (searching) query = "" else path = path.dropLast(1) }
+    BackHandler(enabled = selected.isNotEmpty() || searching || path.isNotEmpty()) {
+        if (selected.isNotEmpty()) selected = emptySet() else if (searching) query = "" else path = path.dropLast(1)
+    }
+    val chosen = entries.filter { it.path in selected }
 
     Column(Modifier.fillMaxSize()) {
         OutlinedTextField(
@@ -84,7 +94,14 @@ fun FilesScreen(model: AppModel) {
             placeholder = { Text("Search files and folders") },
             trailingIcon = { if (searching) TextButton({ query = "" }) { Text("Clear") } },
         )
-        Row(Modifier.fillMaxWidth().padding(12.dp, 0.dp, 12.dp, 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (chosen.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().padding(12.dp, 0.dp, 12.dp, 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("${chosen.size} selected", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                OutlinedButton({ bulkMoving = true }) { Text("Move") }
+                OutlinedButton({ bulkDeleting = true }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                TextButton({ selected = emptySet() }) { Text("Cancel") }
+            }
+        } else Row(Modifier.fillMaxWidth().padding(12.dp, 0.dp, 12.dp, 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button({ picker.launch(arrayOf("*/*")) }, enabled = !searching) { Text("Upload") }
             OutlinedButton({ creating = true }, enabled = !searching) { Text("New folder") }
         }
@@ -107,10 +124,12 @@ fun FilesScreen(model: AppModel) {
             LazyColumn(Modifier.fillMaxSize()) {
                 items(entries, key = { it.path }) { e ->
                     EntryRow(
-                        e, showPath = searching,
+                        e, showPath = searching, selecting = selected.isNotEmpty(), isSelected = e.path in selected,
                         onRename = { renaming = e }, onMove = { moving = e }, onDelete = { deleting = e },
+                        onLongClick = { selected = selected + e.path },
                     ) {
-                        if (e.isDir) { query = ""; path = e.path.split('/').filter { it.isNotEmpty() } } else picked = e
+                        if (selected.isNotEmpty()) selected = if (e.path in selected) selected - e.path else selected + e.path
+                        else if (e.isDir) { query = ""; path = e.path.split('/').filter { it.isNotEmpty() } } else picked = e
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                 }
@@ -125,6 +144,17 @@ fun FilesScreen(model: AppModel) {
             model.move(e, it); moving = null
         }
     }
+    if (bulkMoving) FolderPicker(tree.folders().filterNot { f -> chosen.any { it.isDir && (f == it.path || f.startsWith(it.path + "/")) } }, "Move ${chosen.size} items to…", { bulkMoving = false }) {
+        model.moveMany(chosen, it); bulkMoving = false; selected = emptySet()
+    }
+    if (bulkDeleting) AlertDialog(
+        onDismissRequest = { bulkDeleting = false },
+        title = { Text("Delete ${chosen.size} items?") },
+        text = { Text("They will be deleted from your drives, with everything inside any folders. This can't be undone.") },
+        confirmButton = { TextButton({ model.deleteMany(chosen); bulkDeleting = false; selected = emptySet() }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton({ bulkDeleting = false }) { Text("Cancel") } },
+    )
+    placing?.let { e -> PlaceDialog(model, e) { placing = null } }
     deleting?.let { e ->
         AlertDialog(
             onDismissRequest = { deleting = null },
@@ -154,6 +184,7 @@ fun FilesScreen(model: AppModel) {
                     )
                 }
                 Button({ pendingSave = e; picked = null; saver.launch(e.name) }, Modifier.fillMaxWidth().padding(top = 12.dp)) { Text("Download") }
+                OutlinedButton({ placing = e; picked = null }, Modifier.fillMaxWidth()) { Text("Choose where it's stored") }
             }
         }
     }
@@ -170,11 +201,13 @@ private fun Breadcrumbs(path: List<String>, go: (Int) -> Unit) {
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun EntryRow(e: Entry, showPath: Boolean, onRename: () -> Unit, onMove: () -> Unit, onDelete: () -> Unit, onClick: () -> Unit) {
+private fun EntryRow(e: Entry, showPath: Boolean, selecting: Boolean, isSelected: Boolean, onRename: () -> Unit, onMove: () -> Unit, onDelete: () -> Unit, onLongClick: () -> Unit, onClick: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(16.dp, 12.dp),
+        Modifier.fillMaxWidth().background(if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(16.dp, 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         val color = if (e.isDir) MaterialTheme.colorScheme.primary else CategoryColors[e.category] ?: CategoryColors.getValue("Other")
@@ -193,7 +226,8 @@ private fun EntryRow(e: Entry, showPath: Boolean, onRename: () -> Unit, onMove: 
         if (!e.isDir && e.locations.size > 1) {
             Text("${e.locations.size} drives", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Box {
+        if (selecting) Text(if (isSelected) "☑" else "☐")
+        else Box {
             TextButton({ menu = true }) { Text("⋮") }
             DropdownMenu(menu, { menu = false }) {
                 DropdownMenuItem({ Text("Rename") }, { menu = false; onRename() })
@@ -288,4 +322,30 @@ private object SaveAs : androidx.activity.result.contract.ActivityResultContract
 
     override fun parseResult(resultCode: Int, intent: android.content.Intent?): Uri? =
         intent.takeIf { resultCode == android.app.Activity.RESULT_OK }?.data
+}
+
+/** Pick the drives that should each hold a whole copy. Two or more drives means a backup. */
+@Composable
+private fun PlaceDialog(model: AppModel, e: Entry, onDismiss: () -> Unit) {
+    val accounts = model.pool?.accounts ?: return
+    val whole = remember(e) { e.copies.filter { it.size == 1 }.map { it[0] }.toSet() }
+    var chosen by remember { mutableStateOf(accounts.filter { it.label in whole }.map { it.id }.toSet()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Where is ${e.name} stored?") },
+        text = {
+            Column {
+                Text("Tick the drives that should each keep a full copy. With two or more, losing one drive loses nothing.", style = MaterialTheme.typography.bodySmall)
+                androidx.compose.foundation.layout.Spacer(Modifier.height(8.dp))
+                accounts.forEach { a ->
+                    Row(Modifier.fillMaxWidth().clickable { chosen = if (a.id in chosen) chosen - a.id else chosen + a.id }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(if (a.id in chosen) "☑" else "☐")
+                        Text(a.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton({ model.setLocations(e, accounts.map { it.id }.filter { it in chosen }); onDismiss() }, enabled = chosen.isNotEmpty()) { Text("Apply") } },
+        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+    )
 }
