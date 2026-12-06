@@ -124,6 +124,17 @@ five steps, opening the right Google page each time and giving you the exact val
 At the end you drop the downloaded file into the app. The manual steps below are the same
 thing in text, for running from source or for reference.
 
+![Accounts tab with the Start guided setup button](docs/screenshots/desktop-accounts.png)
+
+<p>
+  <img src="docs/screenshots/desktop-guide-1.png" width="320" alt="Guided setup, step 1: create a project">
+  <img src="docs/screenshots/desktop-guide-3.png" width="320" alt="Guided setup, step 3: consent screen values to copy">
+</p>
+<p>
+  <img src="docs/screenshots/desktop-guide-4.png" width="320" alt="Guided setup, step 4: create the OAuth client">
+  <img src="docs/screenshots/desktop-guide-5.png" width="320" alt="Guided setup, step 5: drop the downloaded file">
+</p>
+
 UniDrive is **bring your own client (BYOC)**: you register it with Google yourself, so your
 accounts, quota and sign-in screen belong to you and nobody else controls them. This takes
 about 10 minutes, once. **Other computers don't repeat it:** *Pair another computer → Show code*
@@ -248,6 +259,9 @@ that key to a new computer. Some examples:
   (`UD1-…`, or `UD2-…` when it also carries your own Google client). Paste it on the new
   computer, or use `unidrive key export` / `unidrive key import`. Show code also draws a QR
   code (only while the code is shown) that the [Android app](#android) can scan instead of typing.
+
+  <img src="docs/screenshots/desktop-pair-qr.png" width="360" alt="Pair another computer: pairing code and QR code">
+
 - **See your computers.** *Settings → Your other computers* lists every computer using your
   files. (Removing a computer isn't offered yet. To cut off a lost one, remove UniDrive's access
   at myaccount.google.com/permissions.)
