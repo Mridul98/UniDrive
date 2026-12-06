@@ -13,6 +13,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import app.unidrive.R
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.fillMaxSize
@@ -90,7 +97,9 @@ fun FilesScreen(model: AppModel) {
 
     Column(Modifier.fillMaxSize()) {
         OutlinedTextField(
-            query, { query = it }, Modifier.fillMaxWidth().padding(12.dp, 8.dp), singleLine = true,
+            query, { query = it }, Modifier.fillMaxWidth().padding(12.dp, 4.dp), singleLine = true,
+            shape = RoundedCornerShape(24.dp),
+            leadingIcon = { Ic(R.drawable.ic_search, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
             placeholder = { Text("Search files and folders") },
             trailingIcon = { if (searching) TextButton({ query = "" }) { Text("Clear") } },
         )
@@ -102,22 +111,30 @@ fun FilesScreen(model: AppModel) {
                 TextButton({ selected = emptySet() }) { Text("Cancel") }
             }
         } else Row(Modifier.fillMaxWidth().padding(12.dp, 0.dp, 12.dp, 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button({ picker.launch(arrayOf("*/*")) }, enabled = !searching) { Text("Upload") }
-            OutlinedButton({ creating = true }, enabled = !searching) { Text("New folder") }
+            Button({ picker.launch(arrayOf("*/*")) }, enabled = !searching) { Ic(R.drawable.ic_upload, size = 18.dp); Spacer(Modifier.width(8.dp)); Text("Upload") }
+            OutlinedButton({ creating = true }, enabled = !searching) { Ic(R.drawable.ic_new_folder, size = 18.dp); Spacer(Modifier.width(8.dp)); Text("New folder") }
         }
         if (!searching) Breadcrumbs(path) { path = path.take(it) }
         else Text("${entries.size} result${if (entries.size == 1) "" else "s"}", Modifier.padding(16.dp, 4.dp), style = MaterialTheme.typography.labelMedium)
         HorizontalDivider()
 
+        PullToRefreshBox(isRefreshing = model.refreshing, onRefresh = model::refresh, modifier = Modifier.fillMaxSize()) {
         if (entries.isEmpty()) {
-            Box(Modifier.fillMaxSize(), Alignment.Center) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+                Ic(if (searching) R.drawable.ic_search else R.drawable.ic_folder, size = 48.dp, tint = MaterialTheme.colorScheme.outline)
+                Spacer(Modifier.height(12.dp))
                 Text(
                     when {
                         searching -> "Nothing matches “$query”."
                         tree.fileCount == 0 -> "No files in this pool yet."
                         else -> "This folder is empty."
                     },
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                if (!searching) Text(
+                    "Tap Upload to add files, or share them to UniDrive from another app.",
+                    Modifier.padding(top = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
             }
         } else {
@@ -134,6 +151,7 @@ fun FilesScreen(model: AppModel) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                 }
             }
+        }
         }
     }
 
@@ -212,7 +230,7 @@ private fun EntryRow(e: Entry, showPath: Boolean, selecting: Boolean, isSelected
     ) {
         val color = if (e.isDir) MaterialTheme.colorScheme.primary else CategoryColors[e.category] ?: CategoryColors.getValue("Other")
         Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(color.copy(alpha = 0.15f)), Alignment.Center) {
-            Text(if (e.isDir) "📁" else "📄")
+            Ic(if (e.isDir) R.drawable.ic_folder else R.drawable.ic_file, tint = color, size = 22.dp)
         }
         Column(Modifier.weight(1f)) {
             Text(e.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
@@ -226,9 +244,9 @@ private fun EntryRow(e: Entry, showPath: Boolean, selecting: Boolean, isSelected
         if (!e.isDir && e.locations.size > 1) {
             Text("${e.locations.size} drives", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (selecting) Text(if (isSelected) "☑" else "☐")
+        if (selecting) Ic(if (isSelected) R.drawable.ic_check_on else R.drawable.ic_check_off, tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
         else Box {
-            TextButton({ menu = true }) { Text("⋮") }
+            IconButton({ menu = true }) { Ic(R.drawable.ic_more, description = "More", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
             DropdownMenu(menu, { menu = false }) {
                 DropdownMenuItem({ Text("Rename") }, { menu = false; onRename() })
                 DropdownMenuItem({ Text("Move to…") }, { menu = false; onMove() })
@@ -339,7 +357,7 @@ private fun PlaceDialog(model: AppModel, e: Entry, onDismiss: () -> Unit) {
                 androidx.compose.foundation.layout.Spacer(Modifier.height(8.dp))
                 accounts.forEach { a ->
                     Row(Modifier.fillMaxWidth().clickable { chosen = if (a.id in chosen) chosen - a.id else chosen + a.id }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(if (a.id in chosen) "☑" else "☐")
+                        Ic(if (a.id in chosen) R.drawable.ic_check_on else R.drawable.ic_check_off, tint = if (a.id in chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(a.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
