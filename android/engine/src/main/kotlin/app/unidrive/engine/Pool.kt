@@ -21,6 +21,8 @@ data class Piece(
     val length: Long,
     val sha256: String,
     val encrypted: Boolean,
+    /** The copy number written on the drive (copies of one file have distinct numbers). */
+    val copy: Int = 0,
 )
 
 /** A file as found on the drives. [copies] each cover the whole file, pieces ordered by offset. */
@@ -86,7 +88,7 @@ object PoolScanner {
                 expected += m.len
             }
             if (expected != size) null
-            else sorted.map { Piece(it.aid, it.rid, it.off, it.len, it.sha, it.enc) }
+            else sorted.map { Piece(it.aid, it.rid, it.off, it.len, it.sha, it.enc, it.copy.toIntOrNull() ?: 0) }
         }
     }
 
@@ -157,7 +159,11 @@ class FileTree private constructor(private val root: Node, private val labels: M
     private var skippedCount = 0
 
     companion object {
-        fun build(files: List<RemoteFile>, accountLabels: Map<String, String>): FileTree {
+        /**
+         * [emptyFolders] are folders someone made that hold no file yet. Folders are not stored on
+         * the drives, so the app remembers these itself (as the desktop does in its catalog).
+         */
+        fun build(files: List<RemoteFile>, accountLabels: Map<String, String>, emptyFolders: Collection<List<String>> = emptyList()): FileTree {
             val root = Node("", null)
             val tree = FileTree(root, accountLabels)
             // A fixed order, so every device lays out clashes the same way.
@@ -175,6 +181,14 @@ class FileTree private constructor(private val root: Node, private val labels: M
                     while (dir.children.containsKey(name)) name = Paths.validateName("$name (conflict)")
                 } catch (e: InvalidPathException) { tree.skippedCount++; continue }
                 dir.children[name] = Node(name, f)
+            }
+            for (parts in emptyFolders) {
+                var dir = root
+                for (name in parts) {
+                    val next = dir.children.getOrPut(name) { Node(name, null) }
+                    if (!next.isDir) break
+                    dir = next
+                }
             }
             return tree
         }
@@ -222,6 +236,35 @@ class FileTree private constructor(private val root: Node, private val labels: M
         }
         walk(root, emptyList())
         return out.sortedWith(compareBy({ !it.isDir }, { it.name.lowercase() })).take(limit)
+    }
+
+    /** Every folder in the tree, as paths, starting with "/". For choosing where to put something. */
+    fun folders(): List<String> {
+        val out = mutableListOf("/")
+        fun walk(n: Node, parts: List<String>) {
+            for (c in n.children.values.sortedBy { it.name.lowercase() }) if (c.isDir) { val p = parts + c.name; out += Paths.join(p); walk(c, p) }
+        }
+        walk(root, emptyList())
+        return out
+    }
+
+    fun exists(path: String): Boolean = runCatching { find(Paths.split(path)) }.isSuccess
+
+    fun isDir(path: String): Boolean = runCatching { find(Paths.split(path)).first.isDir }.getOrDefault(false)
+
+    /**
+     * Every file at or below [path], each with its path relative to [path] (empty for a file
+     * itself), as shown in the tree.
+     */
+    fun filesUnder(path: String): List<Pair<List<String>, RemoteFile>> {
+        val (n, _) = find(Paths.split(path))
+        val out = mutableListOf<Pair<List<String>, RemoteFile>>()
+        fun walk(x: Node, rel: List<String>) {
+            x.file?.let { out += rel to it }
+            x.children.values.forEach { walk(it, rel + it.name) }
+        }
+        walk(n, emptyList())
+        return out
     }
 
     /** The file behind a path, for downloading. */

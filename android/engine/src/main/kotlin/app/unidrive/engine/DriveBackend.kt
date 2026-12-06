@@ -161,6 +161,17 @@ class DriveBackend(
 
     // ------------------------------------------------------------------ UniDrive's folder
 
+    /** UniDrive's folder in this account, or null if there is none. */
+    fun findAppFolder(): String? {
+        val q = "mimeType = 'application/vnd.google-apps.folder' and trashed = false and " +
+            "appProperties has { key='unidrive' and value='root' }"
+        val found = json(call {
+            Request.Builder().url(url("/drive/v3/files", "q" to q, "spaces" to "drive", "fields" to "files(id)",
+                "pageSize" to "10", "orderBy" to "createdTime"))
+        }).getValue("files").jsonArray
+        return found.firstOrNull()?.let { checkId(it.jsonObject.getValue("id").jsonPrimitive.content) }
+    }
+
     /** Reuse UniDrive's folder if this account was connected before, otherwise create it. */
     fun findOrCreateAppFolder(): String {
         val q = "mimeType = 'application/vnd.google-apps.folder' and trashed = false and " +
@@ -381,6 +392,22 @@ class DriveBackend(
     private class AlreadyStored(val id: String) : RuntimeException()
 
     companion object {
+        /**
+         * A backend for an account's UniDrive folder: [folderId] if known, else the folder found
+         * (or created, when [create] is set) in the account. Null if there is none and not creating.
+         */
+        fun connect(
+            creds: GoogleCredentials, folderId: String?, http: OkHttpClient = OkHttpClient(),
+            endpoints: DriveEndpoints = DriveEndpoints(), create: Boolean = true,
+            onFolderChange: ((String) -> Unit)? = null,
+        ): DriveBackend {
+            if (folderId != null) return DriveBackend(creds, folderId, http, endpoints, onFolderChange)
+            val probe = DriveBackend(creds, "bootstrap-probe-id", http, endpoints)
+            val found = if (create) probe.findOrCreateAppFolder() else probe.findAppFolder()
+                ?: throw NotFoundException("UniDrive's folder was not found in this Google account.")
+            return DriveBackend(creds, found, http, endpoints, onFolderChange)
+        }
+
         const val APP_FOLDER_NAME = "UniDrive storage (managed - do not edit)"
         const val TRANSFER_CHUNK = 8 * 1024 * 1024   // a multiple of 256 KiB, as Drive requires
         private const val RETRIES = 5

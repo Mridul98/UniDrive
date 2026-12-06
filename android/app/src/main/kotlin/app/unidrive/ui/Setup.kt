@@ -1,0 +1,101 @@
+package app.unidrive.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import app.unidrive.AppModel
+import app.unidrive.Proof
+import app.unidrive.Stage
+
+@Composable
+fun SetupScreen(model: AppModel) {
+    val working = model.stage as? Stage.Working
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 48.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("UniDrive", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
+        Text("Open your pool on this phone", style = MaterialTheme.typography.titleLarge)
+        Text(
+            "You sign in to one Google account. UniDrive finds the others in your pool by itself, " +
+                "so you don't sign in to each one.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(4.dp))
+
+        if (working != null) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                CircularProgressIndicator(Modifier.padding(4.dp))
+                Text(working.text, Modifier.weight(1f))
+            }
+            OutlinedButton(onClick = model::cancelSetup) { Text("Cancel") }
+            return@Column
+        }
+
+        var byCode by rememberSaveable { mutableStateOf(true) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(byCode, { byCode = true }, label = { Text("Pairing code") })
+            FilterChip(!byCode, { byCode = false }, label = { Text("Passphrase") })
+        }
+        var code by rememberSaveable { mutableStateOf("") }
+        var pass by rememberSaveable { mutableStateOf("") }
+        var clientId by rememberSaveable { mutableStateOf("") }
+        var secret by rememberSaveable { mutableStateOf("") }
+
+        if (byCode) {
+            Text(
+                "On a computer where UniDrive is set up, open Settings, copy the pairing code, and paste it here. " +
+                    "Use the longer one that starts with UD2-.",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedTextField(code, { code = it }, Modifier.fillMaxWidth(), label = { Text("Pairing code") }, minLines = 3, maxLines = 5)
+        } else {
+            Text(
+                "Enter the passphrase you set in UniDrive, and your Google client (from the guided setup).",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedTextField(pass, { pass = it }, Modifier.fillMaxWidth(), label = { Text("Passphrase") }, singleLine = true,
+                visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+            OutlinedTextField(clientId, { clientId = it }, Modifier.fillMaxWidth(), label = { Text("Google client ID") }, singleLine = true)
+            OutlinedTextField(secret, { secret = it }, Modifier.fillMaxWidth(), label = { Text("Google client secret") }, singleLine = true,
+                visualTransformation = PasswordVisualTransformation())
+        }
+
+        model.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+
+        Button(
+            onClick = { model.connect(if (byCode) Proof.Code(code) else Proof.Passphrase(pass, clientId, secret)) },
+            Modifier.fillMaxWidth(),
+            enabled = if (byCode) code.isNotBlank() else pass.isNotBlank(),
+        ) { Text("Sign in with Google") }
+        Text(
+            "Your files stay encrypted on your own Google drives. This phone keeps your key locked in its secure storage.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
