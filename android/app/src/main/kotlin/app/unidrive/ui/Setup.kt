@@ -1,6 +1,9 @@
 package app.unidrive.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -33,6 +36,16 @@ import androidx.compose.ui.unit.dp
 import app.unidrive.AppModel
 import app.unidrive.Proof
 import app.unidrive.Stage
+
+@Composable
+private fun Step(n: Int, text: String) {
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+        Box(Modifier.size(24.dp).clip(androidx.compose.foundation.shape.CircleShape).background(MaterialTheme.colorScheme.primaryContainer), Alignment.Center) {
+            Text("$n", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+        }
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+    }
+}
 
 @Composable
 fun SetupScreen(model: AppModel) {
@@ -74,12 +87,14 @@ fun SetupScreen(model: AppModel) {
         var secret by rememberSaveable { mutableStateOf("") }
 
         if (byCode) {
-            Text(
-                "On a computer where UniDrive is set up, open Settings, copy the pairing code, and paste it here. " +
-                    "Use the longer one that starts with UD2-.",
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Step(1, "On a computer where UniDrive is set up, open Settings and copy the pairing code. Use the longer one that starts with UD2-.")
+            Step(2, "Send it to this phone (a message to yourself works) and paste it below.")
+            Step(3, "Sign in to one Google account from your pool. UniDrive connects the rest.")
+            val clipboard = androidx.compose.ui.platform.LocalContext.current.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
             OutlinedTextField(code, { code = it }, Modifier.fillMaxWidth(), label = { Text("Pairing code") }, minLines = 3, maxLines = 5)
+            OutlinedButton({ clipboard.primaryClip?.getItemAt(0)?.text?.toString()?.let { code = it.trim() } }) {
+                Ic(app.unidrive.R.drawable.ic_paste, size = 18.dp); Spacer(Modifier.width(8.dp)); Text("Paste from clipboard")
+            }
         } else {
             Text(
                 "Enter the passphrase you set in UniDrive, and your Google client (from the guided setup).",

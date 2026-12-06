@@ -61,6 +61,8 @@ class Transfer(val id: Int, val name: String, total: Long, val upload: Boolean =
     var done by mutableStateOf(0L)
     var state by mutableStateOf(if (upload) TransferState.Waiting else TransferState.Running)
     var error by mutableStateOf<String?>(null)
+    /** Puts a failed or cancelled transfer back in the queue (uploads only). */
+    var retry: (() -> Unit)? = null
 }
 
 /** How the person is proving they own the pool. */
@@ -355,6 +357,7 @@ class AppModel(private val app: Application) {
             var name = freeName(tree, dir, raw)
             while (!taken.add(name)) name = freeName(tree, dir, name + "_")
             val t = Transfer(nextTransfer++, name, maxOf(size, 0L), upload = true)
+            t.retry = { transfers.remove(t); upload(listOf(uri), folder) }
             transfers.add(0, t)
             pendingUploads.incrementAndGet()
             scope.launch(uploads) {

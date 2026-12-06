@@ -230,7 +230,7 @@ private fun EntryRow(e: Entry, showPath: Boolean, selecting: Boolean, isSelected
     ) {
         val color = if (e.isDir) MaterialTheme.colorScheme.primary else CategoryColors[e.category] ?: CategoryColors.getValue("Other")
         Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(color.copy(alpha = 0.15f)), Alignment.Center) {
-            Ic(if (e.isDir) R.drawable.ic_folder else R.drawable.ic_file, tint = color, size = 22.dp)
+            Ic(if (e.isDir) R.drawable.ic_folder else fileIcon(e.category), tint = color, size = 22.dp)
         }
         Column(Modifier.weight(1f)) {
             Text(e.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
@@ -256,16 +256,43 @@ private fun EntryRow(e: Entry, showPath: Boolean, selecting: Boolean, isSelected
     }
 }
 
+private fun fileIcon(category: String?) = when (category) {
+    "Videos" -> R.drawable.ic_video
+    "Images" -> R.drawable.ic_image
+    "Audio" -> R.drawable.ic_audio
+    "Archives" -> R.drawable.ic_archive
+    "Code" -> R.drawable.ic_code
+    else -> R.drawable.ic_file
+}
+
 @Composable
-fun TransfersPanel(model: AppModel) {
+fun TransfersPanel(model: AppModel, onOpen: () -> Unit) {
     if (model.transfers.isEmpty()) return
-    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(12.dp, 8.dp)) {
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).clickable(onClick = onOpen).padding(12.dp, 8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Transfers", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
             if (model.transfers.any { it.state != TransferState.Running && it.state != TransferState.Waiting }) TextButton(model::clearFinished) { Text("Clear finished") }
         }
         model.transfers.take(3).forEach { TransferRow(it, model) }
-        if (model.transfers.size > 3) Text("+ ${model.transfers.size - 3} more", style = MaterialTheme.typography.bodySmall)
+        if (model.transfers.size > 3) Text("+ ${model.transfers.size - 3} more · tap to see all", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+    }
+}
+
+/** Every transfer, with the ones that failed or were cancelled kept so they can be tried again. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TransfersSheet(model: AppModel, onDismiss: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.padding(16.dp, 0.dp, 16.dp, 24.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Transfers", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                if (model.transfers.any { it.state != TransferState.Running && it.state != TransferState.Waiting }) TextButton(model::clearFinished) { Text("Clear finished") }
+            }
+            if (model.transfers.isEmpty()) Text("Nothing is uploading or downloading.", Modifier.padding(vertical = 24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            LazyColumn(Modifier.heightIn(max = 480.dp)) {
+                items(model.transfers, key = { it.id }) { t -> TransferRow(t, model); HorizontalDivider(color = MaterialTheme.colorScheme.outline) }
+            }
+        }
     }
 }
 
@@ -275,6 +302,8 @@ private fun TransferRow(t: Transfer, model: AppModel) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(t.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
             if (t.state == TransferState.Running || t.state == TransferState.Waiting) TextButton({ model.cancel(t) }) { Text("Cancel") }
+            val again = t.retry
+            if (again != null && (t.state == TransferState.Failed || t.state == TransferState.Cancelled)) TextButton(again) { Ic(R.drawable.ic_retry, size = 18.dp); Spacer(Modifier.width(6.dp)); Text("Try again") }
         }
         when (t.state) {
             TransferState.Waiting -> Text("Waiting…", style = MaterialTheme.typography.bodySmall)
