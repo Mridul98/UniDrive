@@ -1,0 +1,10 @@
+{
+  "description": "Pairing codes: base32 (no padding) in groups of 4 joined by '-'. UD1 = 32 key bytes. UD2 = key + compact JSON {i,s} + the first 4 bytes of SHA-256 of that body. Parsing ignores case and any whitespace; the prefix keeps its dash.",
+  "key_text": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+  "ud1": "UD1-AAAQ-EAYE-AUDA-OCAJ-BIFQ-YDIO-B4IB-CEQT-CQKR-MFYY-DENB-WHA5-DYPQ",
+  "ud2": "UD2-AAAQ-EAYE-AUDA-OCAJ-BIFQ-YDIO-B4IB-CEQT-CQKR-MFYY-DENB-WHA5-DYPX-WITJ-EI5C-EMJS-GM2D-KNRX-HA4T-ALLB-MJRS-4YLQ-OBZS-4Z3P-N5TW-YZLV-ONSX-EY3P-NZ2G-K3TU-FZRW-63JC-FQRH-GIR2-EJDU-6Q2T-KBMC-25DF-ON2C-243F-MNZG-K5BC-PXNI-CBY3",
+  "client_id": "1234567890-abc.apps.googleusercontent.com",
+  "client_secret": "GOCSPX-test-secret",
+  "key_fingerprint": "9bdd53150ed10587",
+  "fingerprint_rule": "sha256(b'unidrive key fingerprint v1' + master).hex()[:16]"
+}
