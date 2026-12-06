@@ -83,6 +83,11 @@ private fun Home(model: AppModel) {
             }
         }
         TransfersPanel(model) { showTransfers = true }
+        // The bar's labels are short and must stay on one line, so text size there stops growing at 1.2x.
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density, minOf(density.fontScale, 1.2f)),
+        ) {
         NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
             tabs.forEachIndexed { i, name ->
                 NavigationBarItem(
@@ -96,6 +101,7 @@ private fun Home(model: AppModel) {
                     ),
                 )
             }
+        }
         }
     }
 }

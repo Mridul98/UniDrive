@@ -51,6 +51,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.unidrive.AppModel
@@ -95,7 +97,12 @@ fun FilesScreen(model: AppModel) {
     }
     val chosen = entries.filter { it.path in selected }
 
-    Column(Modifier.fillMaxSize()) {
+    // The search box, buttons and breadcrumbs scroll with the list, so a phone held sideways
+    // (or set to large text) still has room to show the files.
+    PullToRefreshBox(isRefreshing = model.refreshing, onRefresh = model::refresh, modifier = Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize()) {
+            item {
+                Column {
         OutlinedTextField(
             query, { query = it }, Modifier.fillMaxWidth().padding(12.dp, 4.dp), singleLine = true,
             shape = RoundedCornerShape(24.dp),
@@ -117,10 +124,11 @@ fun FilesScreen(model: AppModel) {
         if (!searching) Breadcrumbs(path) { path = path.take(it) }
         else Text("${entries.size} result${if (entries.size == 1) "" else "s"}", Modifier.padding(16.dp, 4.dp), style = MaterialTheme.typography.labelMedium)
         HorizontalDivider()
-
-        PullToRefreshBox(isRefreshing = model.refreshing, onRefresh = model::refresh, modifier = Modifier.fillMaxSize()) {
-        if (entries.isEmpty()) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+                }
+            }
+            if (entries.isEmpty()) {
+                item {
+            Column(Modifier.fillMaxWidth().padding(32.dp, 48.dp), Arrangement.Center, Alignment.CenterHorizontally) {
                 Ic(if (searching) R.drawable.ic_search else R.drawable.ic_folder, size = 48.dp, tint = MaterialTheme.colorScheme.outline)
                 Spacer(Modifier.height(12.dp))
                 Text(
@@ -137,8 +145,8 @@ fun FilesScreen(model: AppModel) {
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
             }
-        } else {
-            LazyColumn(Modifier.fillMaxSize()) {
+                }
+            } else {
                 items(entries, key = { it.path }) { e ->
                     EntryRow(
                         e, showPath = searching, selecting = selected.isNotEmpty(), isSelected = e.path in selected,
@@ -151,7 +159,6 @@ fun FilesScreen(model: AppModel) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                 }
             }
-        }
         }
     }
 
@@ -224,8 +231,8 @@ private fun Breadcrumbs(path: List<String>, go: (Int) -> Unit) {
 private fun EntryRow(e: Entry, showPath: Boolean, selecting: Boolean, isSelected: Boolean, onRename: () -> Unit, onMove: () -> Unit, onDelete: () -> Unit, onLongClick: () -> Unit, onClick: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().background(if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(16.dp, 12.dp),
+        Modifier.fillMaxWidth().semantics(mergeDescendants = true) { selected = isSelected }.background(if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+            .combinedClickable(onClick = onClick, onClickLabel = if (e.isDir) "Open folder" else "Show details", onLongClick = onLongClick, onLongClickLabel = "Select").padding(16.dp, 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         val color = if (e.isDir) MaterialTheme.colorScheme.primary else CategoryColors[e.category] ?: CategoryColors.getValue("Other")
@@ -244,9 +251,9 @@ private fun EntryRow(e: Entry, showPath: Boolean, selecting: Boolean, isSelected
         if (!e.isDir && e.locations.size > 1) {
             Text("${e.locations.size} drives", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (selecting) Ic(if (isSelected) R.drawable.ic_check_on else R.drawable.ic_check_off, tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+        if (selecting) Ic(if (isSelected) R.drawable.ic_check_on else R.drawable.ic_check_off, description = if (isSelected) "Selected" else "Not selected", tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
         else Box {
-            IconButton({ menu = true }) { Ic(R.drawable.ic_more, description = "More", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+            IconButton({ menu = true }) { Ic(R.drawable.ic_more, description = "More actions for ${e.name}", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
             DropdownMenu(menu, { menu = false }) {
                 DropdownMenuItem({ Text("Rename") }, { menu = false; onRename() })
                 DropdownMenuItem({ Text("Move to…") }, { menu = false; onMove() })
