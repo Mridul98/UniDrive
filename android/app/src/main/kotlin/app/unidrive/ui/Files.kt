@@ -31,8 +31,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -51,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,6 +65,8 @@ fun FilesScreen(model: AppModel) {
     val tree = model.tree ?: return
     var path by remember { mutableStateOf(listOf<String>()) }
     var query by remember { mutableStateOf("") }
+    var searchOpen by remember { mutableStateOf(false) }
+    var fabMenu by remember { mutableStateOf(false) }
     var picked by remember { mutableStateOf<Entry?>(null) }
     var pendingSave by remember { mutableStateOf<Entry?>(null) }
 
@@ -99,30 +100,36 @@ fun FilesScreen(model: AppModel) {
 
     // The search box, buttons and breadcrumbs scroll with the list, so a phone held sideways
     // (or set to large text) still has room to show the files.
+    Box(Modifier.fillMaxSize()) {
     PullToRefreshBox(isRefreshing = model.refreshing, onRefresh = model::refresh, modifier = Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize()) {
             item {
                 Column {
-        OutlinedTextField(
-            query, { query = it }, Modifier.fillMaxWidth().padding(12.dp, 4.dp), singleLine = true,
-            shape = RoundedCornerShape(24.dp),
-            leadingIcon = { Ic(R.drawable.ic_search, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-            placeholder = { Text("Search files and folders") },
-            trailingIcon = { if (searching) TextButton({ query = "" }) { Text("Clear") } },
-        )
         if (chosen.isNotEmpty()) {
-            Row(Modifier.fillMaxWidth().padding(12.dp, 0.dp, 12.dp, 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(12.dp, 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("${chosen.size} selected", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
                 OutlinedButton({ bulkMoving = true }) { Text("Move") }
                 OutlinedButton({ bulkDeleting = true }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
                 TextButton({ selected = emptySet() }) { Text("Cancel") }
             }
-        } else Row(Modifier.fillMaxWidth().padding(12.dp, 0.dp, 12.dp, 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button({ picker.launch(arrayOf("*/*")) }, enabled = !searching) { Ic(R.drawable.ic_upload, size = 18.dp); Spacer(Modifier.width(8.dp)); Text("Upload") }
-            OutlinedButton({ creating = true }, enabled = !searching) { Ic(R.drawable.ic_new_folder, size = 18.dp); Spacer(Modifier.width(8.dp)); Text("New folder") }
+        } else Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) {
+                if (searching) Text("${entries.size} result${if (entries.size == 1) "" else "s"}", Modifier.padding(16.dp, 12.dp), style = MaterialTheme.typography.labelMedium)
+                else Breadcrumbs(path) { path = path.take(it) }
+            }
+            IconButton({ searchOpen = !searchOpen; if (!searchOpen) query = "" }) { Ic(R.drawable.ic_search, description = if (searchOpen) "Close search" else "Search", tint = if (searchOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) }
         }
-        if (!searching) Breadcrumbs(path) { path = path.take(it) }
-        else Text("${entries.size} result${if (entries.size == 1) "" else "s"}", Modifier.padding(16.dp, 4.dp), style = MaterialTheme.typography.labelMedium)
+        // Search stays out of the way until asked for.
+        if (searchOpen || searching) {
+            val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+            androidx.compose.runtime.LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+            OutlinedTextField(
+                query, { query = it }, Modifier.fillMaxWidth().padding(12.dp, 0.dp, 12.dp, 8.dp).focusRequester(focus), singleLine = true,
+                shape = RoundedCornerShape(10.dp),
+                placeholder = { Text("Search files and folders") },
+                trailingIcon = { if (searching) TextButton({ query = "" }) { Text("Clear") } },
+            )
+        }
         HorizontalDivider()
                 }
             }
@@ -140,7 +147,7 @@ fun FilesScreen(model: AppModel) {
                     style = MaterialTheme.typography.titleMedium,
                 )
                 if (!searching) Text(
-                    "Tap Upload to add files, or share them to UniDrive from another app.",
+                    "Tap + to add files, or share them to UniDrive from another app.",
                     Modifier.padding(top = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
@@ -160,6 +167,17 @@ fun FilesScreen(model: AppModel) {
                 }
             }
         }
+    }
+    // One round button; the choices behind it appear only when it is tapped.
+    if (selected.isEmpty()) Box(Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
+        androidx.compose.material3.FloatingActionButton({ fabMenu = true }, shape = RoundedCornerShape(14.dp), containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary) {
+            Ic(R.drawable.ic_add, description = "Add files or a folder", tint = MaterialTheme.colorScheme.onPrimary)
+        }
+        DropdownMenu(fabMenu, { fabMenu = false }) {
+            DropdownMenuItem({ Text("Upload files") }, { fabMenu = false; picker.launch(arrayOf("*/*")) }, leadingIcon = { Ic(R.drawable.ic_upload, size = 20.dp) })
+            DropdownMenuItem({ Text("New folder") }, { fabMenu = false; creating = true }, leadingIcon = { Ic(R.drawable.ic_new_folder, size = 20.dp) })
+        }
+    }
     }
 
     if (creating) NameDialog("New folder", "Folder name", "", "Create", { creating = false }) { model.newFolder(here, it); creating = false }
@@ -195,21 +213,25 @@ fun FilesScreen(model: AppModel) {
             Column(Modifier.padding(24.dp, 0.dp, 24.dp, 32.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(e.name, style = MaterialTheme.typography.titleLarge)
                 Text("${fmtBytes(e.size)} · ${e.category ?: ""} · ${fmtDate(e.modified)}", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("Stored on", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
-                e.copies.forEachIndexed { i, labels ->
+                Button({ pendingSave = e; picked = null; saver.launch(e.name) }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Download") }
+                // Where the pieces live is only needed now and then.
+                Expandable(
+                    "Where it's stored",
+                    summary = when {
+                        e.copies.size > 1 -> "${e.copies.size} full copies"
+                        e.locations.size > 1 -> "Split across ${e.locations.size} drives"
+                        else -> "On ${e.locations.firstOrNull() ?: "one drive"}"
+                    },
+                ) {
+                    e.copies.forEachIndexed { i, labels ->
+                        Text((if (e.copies.size > 1) "Copy ${i + 1}: " else "") + labels.joinToString(", "), style = MaterialTheme.typography.bodyMedium)
+                    }
                     Text(
-                        (if (e.copies.size > 1) "Copy ${i + 1}: " else "") + labels.joinToString(", "),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-                if (e.copies.size > 1 || e.copies.firstOrNull()?.size.let { it != null && it > 1 }) {
-                    Text(
-                        if (e.copies.size > 1) "Each copy is a full backup." else "This file is split across these accounts.",
+                        if (e.copies.size > 1) "Each copy is a full backup." else if (e.locations.size > 1) "This file is split across these drives. Losing one loses the file." else "There is one copy. Add another drive to keep a backup.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    OutlinedButton({ placing = e; picked = null }, Modifier.fillMaxWidth()) { Text("Choose where it's stored") }
                 }
-                Button({ pendingSave = e; picked = null; saver.launch(e.name) }, Modifier.fillMaxWidth().padding(top = 12.dp)) { Text("Download") }
-                OutlinedButton({ placing = e; picked = null }, Modifier.fillMaxWidth()) { Text("Choose where it's stored") }
             }
         }
     }
@@ -235,7 +257,7 @@ private fun EntryRow(e: Entry, showPath: Boolean, selecting: Boolean, isSelected
             .combinedClickable(onClick = onClick, onClickLabel = if (e.isDir) "Open folder" else "Show details", onLongClick = onLongClick, onLongClickLabel = "Select").padding(16.dp, 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        val color = if (e.isDir) MaterialTheme.colorScheme.primary else CategoryColors[e.category] ?: CategoryColors.getValue("Other")
+        val color = if (e.isDir) MaterialTheme.colorScheme.primary else LocalCategoryColors.current.let { it[e.category] ?: it.getValue("Other") }
         Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(color.copy(alpha = 0.15f)), Alignment.Center) {
             Ic(if (e.isDir) R.drawable.ic_folder else fileIcon(e.category), tint = color, size = 22.dp)
         }

@@ -16,11 +16,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,9 +44,31 @@ private fun Step(n: Int, text: String) {
     }
 }
 
+/** The logo, what UniDrive is doing, and (only while waiting for a sign-in) a way out. */
+@Composable
+private fun OpeningScreen(model: AppModel, working: Stage.Working) {
+    Column(Modifier.fillMaxSize().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+        androidx.compose.foundation.Image(
+            androidx.compose.ui.res.painterResource(app.unidrive.R.drawable.logo), null,
+            Modifier.size(96.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(24.dp)),
+        )
+        Spacer(Modifier.height(16.dp))
+        Text("UniDrive", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.height(24.dp))
+        CircularProgressIndicator()
+        Spacer(Modifier.height(16.dp))
+        Text(working.text, style = MaterialTheme.typography.bodyLarge, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        if (working.cancellable) {
+            Spacer(Modifier.height(16.dp))
+            OutlinedButton(onClick = model::cancelSetup) { Text("Cancel") }
+        }
+    }
+}
+
 @Composable
 fun SetupScreen(model: AppModel) {
     val working = model.stage as? Stage.Working
+    if (working != null) { OpeningScreen(model, working); return }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 48.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -67,41 +86,31 @@ fun SetupScreen(model: AppModel) {
         )
         Spacer(Modifier.height(4.dp))
 
-        if (working != null) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                CircularProgressIndicator(Modifier.padding(4.dp))
-                Text(working.text, Modifier.weight(1f))
-            }
-            OutlinedButton(onClick = model::cancelSetup) { Text("Cancel") }
-            return@Column
-        }
-
         var byCode by rememberSaveable { mutableStateOf(true) }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(byCode, { byCode = true }, label = { Text("Pairing code") })
-            FilterChip(!byCode, { byCode = false }, label = { Text("Passphrase") })
-        }
         var code by rememberSaveable { mutableStateOf("") }
         var pass by rememberSaveable { mutableStateOf("") }
         var clientId by rememberSaveable { mutableStateOf("") }
         var secret by rememberSaveable { mutableStateOf("") }
 
+        // The usual way in comes first and alone; the other way is one tap away.
         if (byCode) {
-            Step(1, "On a computer where UniDrive is set up, open Settings and copy the pairing code. Use the longer one that starts with UD2-.")
-            Step(2, "Send it to this phone (a message to yourself works) and paste it below.")
-            Step(3, "Sign in to one Google account from your pool. UniDrive connects the rest.")
             val clipboard = androidx.compose.ui.platform.LocalContext.current.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
             OutlinedTextField(code, { code = it }, Modifier.fillMaxWidth(), label = { Text("Pairing code") }, minLines = 3, maxLines = 5)
             OutlinedButton({ clipboard.primaryClip?.getItemAt(0)?.text?.toString()?.let { code = it.trim() } }) {
                 Ic(app.unidrive.R.drawable.ic_paste, size = 18.dp); Spacer(Modifier.width(8.dp)); Text("Paste from clipboard")
             }
+            Expandable("Where do I get a code?") {
+                Step(1, "On a computer where UniDrive is set up, open Settings and copy the pairing code. Use the longer one that starts with UD2-.")
+                Step(2, "Send it to this phone (a message to yourself works) and paste it above.")
+                Step(3, "Sign in to one Google account from your pool. UniDrive connects the rest.")
+            }
         } else {
-            Text(
-                "Enter the passphrase you set in UniDrive, and your Google client (from the guided setup).",
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
             OutlinedTextField(pass, { pass = it }, Modifier.fillMaxWidth(), label = { Text("Passphrase") }, singleLine = true,
                 visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+            Text(
+                "A passphrase doesn't include your Google client, so enter it too (the ID and secret from your computer's guided setup).",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             OutlinedTextField(clientId, { clientId = it }, Modifier.fillMaxWidth(), label = { Text("Google client ID") }, singleLine = true)
             OutlinedTextField(secret, { secret = it }, Modifier.fillMaxWidth(), label = { Text("Google client secret") }, singleLine = true,
                 visualTransformation = PasswordVisualTransformation())
@@ -114,6 +123,7 @@ fun SetupScreen(model: AppModel) {
             Modifier.fillMaxWidth(),
             enabled = if (byCode) code.isNotBlank() else pass.isNotBlank(),
         ) { Text("Sign in with Google") }
+        androidx.compose.material3.TextButton({ byCode = !byCode }) { Text(if (byCode) "Use my passphrase instead" else "Use a pairing code instead") }
         Text(
             "Your files stay encrypted on your own Google drives. This phone keeps your key locked in its secure storage.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,

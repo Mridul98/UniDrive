@@ -10,10 +10,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -26,7 +28,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import app.unidrive.R
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import app.unidrive.AppModel
 import app.unidrive.Stage
@@ -88,7 +90,7 @@ private fun Home(model: AppModel) {
         androidx.compose.runtime.CompositionLocalProvider(
             androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density, minOf(density.fontScale, 1.2f)),
         ) {
-        NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+        NavigationBar(containerColor = if (androidx.compose.foundation.isSystemInDarkTheme()) DarkSideBar else Color.SideBar) {
             tabs.forEachIndexed { i, name ->
                 NavigationBarItem(
                     selected = tab == i, onClick = { tab = i },
@@ -110,10 +112,11 @@ private fun Home(model: AppModel) {
 private fun AccountsScreen(model: AppModel) {
     val pool = model.pool ?: return
     val scan = model.scan
+    val unprotected = scan?.files?.count { it.copies.size <= 1 } ?: 0
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("${pool.accounts.size} account${if (pool.accounts.size == 1) "" else "s"} connected", style = MaterialTheme.typography.titleMedium)
+                Text("${pool.accounts.size} account${if (pool.accounts.size == 1) "" else "s"}", style = MaterialTheme.typography.titleMedium)
                 val work = model.accountWork
                 if (work != null) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -124,10 +127,25 @@ private fun AccountsScreen(model: AppModel) {
                 } else Button(model::addAccount) { Text("Add a Google account") }
             }
         }
+        // One calm line instead of the same warning under every account.
+        if (unprotected > 0) item {
+            Column(Modifier.padding(horizontal = 16.dp)) {
+                androidx.compose.material3.Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceVariant) {
+                    Expandable("$unprotected file${if (unprotected == 1) " has" else "s have"} no backup copy", Modifier.padding(horizontal = 12.dp)) {
+                        Text(
+                            "Each is stored once. If that Google account is lost, so is the file. Open a file and choose where it's stored to keep a copy on a second account.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
         items(pool.accounts, key = { it.id }) { a ->
             var menu by remember { mutableStateOf(false) }
             var confirm by remember { mutableStateOf(false) }
+            var open by remember { mutableStateOf(false) }
             val isPaused = a.id in model.paused
+            val d = model.usage?.drives?.firstOrNull { it.id == a.id }
             if (confirm) androidx.compose.material3.AlertDialog(
                 onDismissRequest = { confirm = false },
                 title = { Text("Disconnect ${a.label}?") },
@@ -135,32 +153,35 @@ private fun AccountsScreen(model: AppModel) {
                 confirmButton = { androidx.compose.material3.TextButton({ confirm = false; model.disconnectAccount(a.id) }) { Text("Disconnect", color = MaterialTheme.colorScheme.error) } },
                 dismissButton = { androidx.compose.material3.TextButton({ confirm = false }) { Text("Cancel") } },
             )
-            Column(Modifier.fillMaxWidth().padding(16.dp, 8.dp)) {
+            Column(Modifier.fillMaxWidth().clickable(onClickLabel = if (open) "Hide details" else "Show details") { open = !open }.padding(16.dp, 8.dp, 4.dp, 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(a.label + if (isPaused) "  · paused" else "", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    Text(a.label + if (isPaused) "  · paused" else "", Modifier.weight(1f), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
                     Box {
-                        IconButton({ menu = true }) { Ic(R.drawable.ic_more, description = "More", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        IconButton({ menu = true }) { Ic(R.drawable.ic_more, description = "More actions for ${a.label}", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                         androidx.compose.material3.DropdownMenu(menu, { menu = false }) {
                             androidx.compose.material3.DropdownMenuItem({ Text(if (isPaused) "Resume" else "Pause") }, { menu = false; model.setPaused(a.id, !isPaused) })
                             androidx.compose.material3.DropdownMenuItem({ Text("Disconnect", color = MaterialTheme.colorScheme.error) }, { menu = false; confirm = true })
                         }
                     }
                 }
-                if (isPaused) Text("New files won't be stored here from this phone. Existing files still open.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                val d = model.usage?.drives?.firstOrNull { it.id == a.id }
-                if (d == null) Text("Reading…", style = MaterialTheme.typography.bodySmall)
-                else {
-                    if (d.status == "ok") DriveMeter(d, Modifier.padding(vertical = 6.dp))
-                    else Text(d.message.ifEmpty { "Can't reach this drive right now." }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                    Text(
-                        (if (d.status == "ok") (if (d.total == null) "${fmtBytes(d.used ?: 0)} used · " else "${fmtBytes(d.free ?: 0)} free · ") else "") +
-                            "holds part of ${d.files} file${if (d.files == 1) "" else "s"}",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (d.onlyHere > 0) Text(
-                        "${d.onlyHere} file${if (d.onlyHere == 1) " exists" else "s exist"} only here: if this account is lost, ${if (d.onlyHere == 1) "it is" else "they are"} lost. Keep a second copy from the file's details.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                Column(Modifier.padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (d == null) Text("Reading…", style = MaterialTheme.typography.bodySmall)
+                    else if (d.status != "ok") Text(d.message.ifEmpty { "Can't reach this drive right now." }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    else {
+                        DriveMeter(d)
+                        Text(
+                            (if (d.total == null) "${fmtBytes(d.used ?: 0)} used" else "${fmtBytes(d.free ?: 0)} free") + " · ${d.files} file${if (d.files == 1) "" else "s"}",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    // The rest is one tap away.
+                    androidx.compose.animation.AnimatedVisibility(open) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (d != null && d.onlyHere > 0) Text("${d.onlyHere} of its files exist only here.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (isPaused) Text("Paused: new files won't be stored here from this phone. Existing files still open.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (d != null && d.unidriveBytes > 0) Text("UniDrive uses ${fmtBytes(d.unidriveBytes)} of it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
@@ -182,7 +203,9 @@ private fun AccountsScreen(model: AppModel) {
                 if (s.incomplete > 0) add("${s.incomplete} file(s) are incomplete on the drives.")
             }
             if (notes.isNotEmpty()) item {
-                Column(Modifier.padding(16.dp, 20.dp)) { notes.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) } }
+                Expandable("${notes.size} thing${if (notes.size == 1) "" else "s"} to check", Modifier.padding(horizontal = 16.dp)) {
+                    notes.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                }
             }
         }
     }
@@ -190,17 +213,27 @@ private fun AccountsScreen(model: AppModel) {
 
 @Composable
 private fun SettingsScreen(model: AppModel) {
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("This phone", style = MaterialTheme.typography.titleMedium)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("This phone", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp))
         Text(
-            "Your key and Google sign-in are kept in this phone's secure storage. Signing out removes them from this phone only; your files and other computers are not affected.",
+            "Your key and Google sign-in are kept in this phone's secure storage.",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        PairingCodeCard(model)
-        Button(model::signOut) { Text("Sign out of this phone") }
-        model.pool?.devices?.takeIf { it.isNotEmpty() }?.let { devs ->
-            Text("Computers using this pool", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
-            devs.forEach { Text("${it.name.ifEmpty { "Unnamed" }} (${it.platform})", style = MaterialTheme.typography.bodyMedium) }
+        var confirmOut by remember { mutableStateOf(false) }
+        OutlinedButton({ confirmOut = true }, Modifier.padding(top = 8.dp)) { Text("Sign out of this phone", color = MaterialTheme.colorScheme.error) }
+        if (confirmOut) androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmOut = false },
+            title = { Text("Sign out of this phone?") },
+            text = { Text("This removes your key and sign-in from this phone only. Your files and your other devices are not affected.") },
+            confirmButton = { androidx.compose.material3.TextButton({ confirmOut = false; model.signOut() }) { Text("Sign out", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { androidx.compose.material3.TextButton({ confirmOut = false }) { Text("Cancel") } },
+        )
+        HorizontalDivider(Modifier.padding(top = 12.dp), color = MaterialTheme.colorScheme.outline)
+        Expandable("Set up another device", summary = "Show a pairing code") { PairingCodeCard(model) }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        val devices = model.pool?.devices.orEmpty()
+        if (devices.isNotEmpty()) Expandable("Computers using this pool", summary = "${devices.size} device${if (devices.size == 1) "" else "s"}") {
+            devices.forEach { Text("${it.name.ifEmpty { "Unnamed" }} (${it.platform})", style = MaterialTheme.typography.bodyMedium) }
         }
     }
 }
@@ -209,7 +242,6 @@ private fun SettingsScreen(model: AppModel) {
 private fun PairingCodeCard(model: AppModel) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var code by remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
-    Text("Set up another device", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
     Text(
         "This code opens your pool on a new phone or computer. Anyone who has it can read your files, so only send it to yourself, and don't post it anywhere.",
         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -18,6 +18,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -27,7 +29,8 @@ import androidx.compose.ui.unit.dp
 import app.unidrive.AppModel
 import app.unidrive.engine.DriveUsage
 
-private fun typeColor(c: String) = CategoryColors[c] ?: CategoryColors.getValue("Other")
+@Composable
+private fun typeColor(c: String): Color = LocalCategoryColors.current.let { it[c] ?: it.getValue("Other") }
 
 /**
  * A bar for one drive: UniDrive's own files by type, then everything else on the account
@@ -51,16 +54,9 @@ fun DriveMeter(d: DriveUsage, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun Legend(color: Color, text: String) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Box(Modifier.size(8.dp).clip(CircleShape).background(color))
-        Text(text, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-@Composable
 fun StorageScreen(model: AppModel) {
     val u = model.usage
+    var showAll by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     if (u == null) { Box(Modifier.fillMaxSize(), Alignment.Center) { Text("Nothing to show yet.", color = MaterialTheme.colorScheme.onSurfaceVariant) }; return }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
@@ -102,13 +98,15 @@ fun StorageScreen(model: AppModel) {
         }
         if (u.largest.isNotEmpty()) {
             item { Text("Largest files", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp)) }
-            items(u.largest, key = { it.first }) { (path, size) ->
+            items(if (showAll) u.largest else u.largest.take(3), key = { it.first }) { (path, size) ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(path.removePrefix("/"), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
                     Text(fmtBytes(size), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
-        item { Legend(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f), "Grey in a bar: other things on the account (Gmail, Photos…)") }
+        if (u.largest.size > 3) item {
+            androidx.compose.material3.TextButton({ showAll = !showAll }) { Text(if (showAll) "Show fewer" else "Show all ${u.largest.size}") }
+        }
     }
 }
