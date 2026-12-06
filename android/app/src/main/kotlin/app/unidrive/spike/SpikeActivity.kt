@@ -47,7 +47,12 @@ class SpikeActivity : ComponentActivity() {
     private var creds: GoogleCredentials? = null
     private var backend: DriveBackend? = null
 
-    private fun say(line: String) = runOnUiThread { log.add(0, line) }
+    // Also written to Logcat (tag UniDriveSpike) so a developer can read it with `adb logcat`.
+    // Only messages are logged, never the pairing code, keys or tokens.
+    private fun say(line: String) {
+        android.util.Log.i("UniDriveSpike", line)
+        runOnUiThread { log.add(0, line) }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -69,9 +74,12 @@ class SpikeActivity : ComponentActivity() {
                 try {
                     block()
                 } catch (e: Throwable) {
-                    say("✗ $label failed: ${e::class.simpleName}: ${e.message}")
+                    // Show the whole chain: the first message alone hides why a network call failed.
+                    val chain = generateSequence(e) { it.cause }.take(4)
+                        .joinToString("\n   caused by ") { "${it::class.simpleName}: ${it.message}" }
+                    say("✗ $label failed: $chain")
                 } finally {
-                    runOnUiThread { busy = false }
+                    runOnUiThread { KeepAliveService.stop(this@SpikeActivity); busy = false }
                 }
             }
         }
@@ -83,6 +91,8 @@ class SpikeActivity : ComponentActivity() {
                 Button(enabled = !busy, onClick = {
                     run("Sign in") {
                         val p = Codes.parse(code)
+                        // Keep the network alive while Chrome is in front (see KeepAliveService).
+                        runOnUiThread { KeepAliveService.start(this@SpikeActivity, "Signing in to Google…") }
                         val id = p.clientId ?: error("This code has no Google client. Use a UD2- code.")
                         say("Opening Google sign-in in the browser…")
                         val t0 = SystemClock.elapsedRealtime()
@@ -96,6 +106,7 @@ class SpikeActivity : ComponentActivity() {
                         val (_, email) = backend!!.whoami()
                         bringToFront()
                         say("✓ Risk 1 OK: signed in as $email in ${(SystemClock.elapsedRealtime() - t0) / 1000}s (loopback redirect works)")
+                        runOnUiThread { KeepAliveService.stop(this@SpikeActivity) }
                     }
                 }) { Text("1. Sign in") }
                 Button(enabled = !busy, onClick = {
