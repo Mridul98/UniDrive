@@ -425,8 +425,8 @@ Requirements:
 - One or more Google accounts (see the note under *Step 1*)
 
 ```bash
-git clone <this repo>
-cd unified_storage_system
+git clone https://github.com/Mridul98/UniDrive.git
+cd UniDrive
 uv sync
 ```
 
