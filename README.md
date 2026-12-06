@@ -246,7 +246,8 @@ that key to a new computer. Some examples:
   themselves from an encrypted *pool manifest* kept on the drives.
 - **Without the other computer.** *Pair another computer → Show code* gives a pairing code
   (`UD1-…`, or `UD2-…` when it also carries your own Google client). Paste it on the new
-  computer, or use `unidrive key export` / `unidrive key import`.
+  computer, or use `unidrive key export` / `unidrive key import`. Show code also draws a QR
+  code (only while the code is shown) that the [Android app](#android) can scan instead of typing.
 - **See your computers.** *Settings → Your other computers* lists every computer using your
   files. (Removing a computer isn't offered yet. To cut off a lost one, remove UniDrive's access
   at myaccount.google.com/permissions.)
