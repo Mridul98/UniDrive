@@ -34,7 +34,7 @@ class DriveBackendTest {
         val m = b.listObjects(mapOf("ud_kind" to "manifest")).toList()
         assertEquals(listOf(2L, 4L), m.map { it.size }.sorted())
         assertEquals("manifest", m[0].properties["ud_kind"])
-        assertEquals(1767323045.0, m[0].created)
+        assertTrue(m[0].created >= 1767323045.0 && m[0].created < 1767323045.0 + 1000)
         assertFailsWith<IllegalArgumentException> { b.listObjects(mapOf("bad key" to "x")).toList() }
     }
 

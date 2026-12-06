@@ -1,5 +1,6 @@
 package app.unidrive.engine
 
+import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.security.GeneralSecurityException
@@ -152,6 +153,10 @@ object Crypto {
         }
     }
 
+    // ---------------------------------------------------------------- streaming decrypt
+
+    // (see DecryptingOutputStream below)
+
     // ---------------------------------------------------------------- short text
 
     private fun textKey(master: ByteArray) = hkdf(master, null, "unidrive metadata v1".toByteArray())
@@ -173,5 +178,60 @@ object Crypto {
         if (raw.size < 12 + TAG) throw IntegrityException("Stored metadata failed its integrity check.")
         val plain = aesGcmDecrypt(textKey(master), raw.copyOf(12), raw.copyOfRange(12, raw.size), null, "Stored metadata")
         return String(plain, Charsets.UTF_8)
+    }
+}
+
+
+/**
+ * Accepts ciphertext through write() and passes verified plaintext to [out]. Call [finish] at the
+ * end: it authenticates the last segment, so a truncated piece is rejected, not accepted.
+ */
+class DecryptingOutputStream(private val master: ByteArray, private val out: OutputStream) : OutputStream() {
+    private val buf = ByteArrayOutputStream()
+    private var key: ByteArray? = null
+    private var header = ByteArray(0)
+    private var index = 0L
+    private var pending = ByteArray(0)
+
+    override fun write(b: Int) { write(byteArrayOf(b.toByte()), 0, 1) }
+
+    override fun write(b: ByteArray, off: Int, len: Int) {
+        buf.write(b, off, len)
+        drain()
+    }
+
+    private fun drain() {
+        var data = buf.toByteArray()
+        var pos = 0
+        if (key == null) {
+            if (data.size < Crypto.HEADER) return
+            header = data.copyOf(Crypto.HEADER)
+            if (!header.copyOf(4).contentEquals(byteArrayOf(85, 68, 69, 49))) {
+                throw IntegrityException("A stored piece isn't in UniDrive's encrypted format.")
+            }
+            key = Crypto.pieceKey(master, header.copyOfRange(4, 4 + Crypto.SALT_SIZE))
+            pos = Crypto.HEADER
+        }
+        val full = Crypto.SEGMENT + Crypto.TAG
+        // Keep at least one full segment: only the end of the stream tells which one is last.
+        while (data.size - pos > full) {
+            open(false, data.copyOfRange(pos, pos + full))
+            pos += full
+        }
+        buf.reset()
+        buf.write(data, pos, data.size - pos)
+    }
+
+    private fun open(last: Boolean, sealed: ByteArray) {
+        val prefix = header.copyOfRange(4 + Crypto.SALT_SIZE, Crypto.HEADER)
+        out.write(Crypto.aesGcmDecrypt(key!!, Crypto.nonce(prefix, index, last), sealed, header, "A stored piece"))
+        index++
+    }
+
+    fun finish() {
+        val rest = buf.toByteArray()
+        if (key == null || rest.size < Crypto.TAG) throw IntegrityException("A stored piece is incomplete.")
+        open(true, rest)
+        buf.reset()
     }
 }
