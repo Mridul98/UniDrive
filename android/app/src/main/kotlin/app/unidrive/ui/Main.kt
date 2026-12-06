@@ -19,6 +19,13 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.IconButton
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+import app.unidrive.R
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -58,10 +65,11 @@ private fun Home(model: AppModel) {
         }
     }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(16.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(16.dp, 8.dp, 8.dp, 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Image(painterResource(R.drawable.logo), null, Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)))
             Text("UniDrive", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
-            if (model.refreshing) CircularProgressIndicator(Modifier.padding(end = 12.dp), strokeWidth = 2.dp)
-            OutlinedButton(model::refresh, enabled = !model.refreshing) { Text("Refresh") }
+            if (model.refreshing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            IconButton(model::refresh, enabled = !model.refreshing) { Ic(R.drawable.ic_refresh, description = "Refresh") }
         }
         model.message?.let { Text(it, Modifier.padding(16.dp, 0.dp), color = MaterialTheme.colorScheme.error) }
         Box(Modifier.weight(1f)) {
@@ -73,9 +81,18 @@ private fun Home(model: AppModel) {
             }
         }
         TransfersPanel(model)
-        NavigationBar {
+        NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
             tabs.forEachIndexed { i, name ->
-                NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = { Text(listOf("🗂️", "📊", "👥", "⚙️")[i]) }, label = { Text(name) })
+                NavigationBarItem(
+                    selected = tab == i, onClick = { tab = i },
+                    icon = { Ic(listOf(R.drawable.ic_folder, R.drawable.ic_pie, R.drawable.ic_people, R.drawable.ic_settings)[i]) },
+                    label = { Text(name) },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = MaterialTheme.colorScheme.primary, selectedTextColor = MaterialTheme.colorScheme.primary,
+                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant, unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ),
+                )
             }
         }
     }
@@ -114,7 +131,7 @@ private fun AccountsScreen(model: AppModel) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(a.label + if (isPaused) "  · paused" else "", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
                     Box {
-                        androidx.compose.material3.TextButton({ menu = true }) { Text("⋮") }
+                        IconButton({ menu = true }) { Ic(R.drawable.ic_more, description = "More", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                         androidx.compose.material3.DropdownMenu(menu, { menu = false }) {
                             androidx.compose.material3.DropdownMenuItem({ Text(if (isPaused) "Resume" else "Pause") }, { menu = false; model.setPaused(a.id, !isPaused) })
                             androidx.compose.material3.DropdownMenuItem({ Text("Disconnect", color = MaterialTheme.colorScheme.error) }, { menu = false; confirm = true })
