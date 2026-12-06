@@ -1,7 +1,7 @@
 name: Release
 
 # When `version` in desktop/package.json changes on main, publish a GitHub release tagged
-# v<version> and attach the Windows and macOS installers. Nothing happens if that tag exists.
+# v<version> and attach the Windows, macOS and Android installers. Nothing happens if that tag exists.
 on:
   push:
     branches: [main]
@@ -68,3 +68,11 @@ jobs:
     uses: ./.github/workflows/mac-installer.yml
     with:
       release_tag: ${{ needs.prepare.outputs.tag }}
+
+  android:
+    needs: prepare
+    if: needs.prepare.outputs.create == 'true'
+    uses: ./.github/workflows/android-installer.yml
+    with:
+      release_tag: ${{ needs.prepare.outputs.tag }}
+    secrets: inherit
