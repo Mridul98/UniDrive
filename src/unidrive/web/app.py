@@ -50,6 +50,8 @@ from ..errors import (AlreadyExists, ConfigError, DirectoryNotEmpty, Insufficien
                       NotFound, UniDriveError)
 from ..jobs import JobManager
 from ..users import SESSION_TTL, OAUTH_STATE_TTL, Session, Users, normalize_email
+from . import lan as lan_mode
+from .lan import LanAuth
 
 log = logging.getLogger("unidrive.web")
 audit = logging.getLogger("unidrive.audit")
@@ -67,6 +69,7 @@ _SIGNIN_TIMEOUT_SECONDS = 300
 _SMALL_UPLOAD_PATHS = {"/api/setup/client": 64 * 1024}
 SESSION_COOKIE = "__Host-unidrive_session"
 OAUTH_COOKIE = "__Host-unidrive_oauth"
+LAN_COOKIE = "__Host-unidrive_lan"
 
 _STATIC = files("unidrive.web") / "static"
 _CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
@@ -165,7 +168,11 @@ class _RateLimiter:
 
 
 def create_app(drive: UnifiedDrive, token: str | None = None,
-               hosted: Hosted | None = None, cors_origins: tuple[str, ...] = ()) -> FastAPI:
+               hosted: Hosted | None = None, cors_origins: tuple[str, ...] = (),
+               lan: LanAuth | None = None) -> FastAPI:
+    """`lan` switches on sharing with another device on the network (`unidrive share`)."""
+    if lan is not None and hosted is not None:
+        raise ValueError("LAN sharing and hosted mode can't be combined.")
     token = token or secrets.token_hex(32)
     app = FastAPI(title="UniDrive", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.token = token
@@ -205,12 +212,21 @@ def create_app(drive: UnifiedDrive, token: str | None = None,
 
         return report
     users = hosted.users if hosted else None
-    allowed_hosts = [hosted.config.host] if hosted else ["127.0.0.1", "localhost"]
+    if hosted:
+        allowed_hosts = [hosted.config.host]
+    elif lan:
+        allowed_hosts = lan.allowed_hosts   # this computer's own names and addresses only
+    else:
+        allowed_hosts = ["127.0.0.1", "localhost"]
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
     signin_limit = _RateLimiter(limit=20, window=60)
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
+        if lan and request.url.path.startswith("/api/") and \
+                not lan_mode.is_allowed(request.method, request.url.path):
+            # Default deny: a shared device only reaches the file operations in lan.ALLOWED.
+            return JSONResponse({"error": "Not found."}, status_code=404)
         small_limit = _SMALL_UPLOAD_PATHS.get(request.url.path)
         if small_limit is not None:
             length = request.headers.get("content-length")
@@ -254,6 +270,14 @@ def create_app(drive: UnifiedDrive, token: str | None = None,
 
     # ---- authentication -------------------------------------------------------
     def authenticate(request: Request, x_unidrive_token: str = Header(default="")) -> None:
+        if lan is not None:
+            sess = lan.session(request.cookies.get(LAN_COOKIE))
+            if sess is None:
+                raise HTTPException(status_code=401, detail="Please sign in again.")
+            if not hmac.compare_digest(x_unidrive_token.encode(), sess.csrf.encode()):
+                raise HTTPException(status_code=403, detail="Forbidden")
+            request.state.session = None
+            return
         if hosted is None:
             if not hmac.compare_digest(x_unidrive_token.encode(), token.encode()):
                 raise HTTPException(status_code=403, detail="Forbidden")
@@ -300,8 +324,39 @@ def create_app(drive: UnifiedDrive, token: str | None = None,
             text = text.replace(k, html.escape(v, quote=True))
         return HTMLResponse(text)
 
+    if lan is not None:
+        pin_limit = _RateLimiter(limit=30, window=60)   # on top of the PIN lockout
+
+        def _pin_page(message: str, status: int = 200) -> HTMLResponse:
+            resp = _page("pin.html", __MESSAGE__=message)
+            resp.status_code = status
+            return resp
+
+        @app.post("/auth/pin")
+        async def pin_sign_in(request: Request, pin: str = Form(default="", max_length=64)):
+            client = request.client.host if request.client else "unknown"
+            if not pin_limit.allow(client):
+                return _pin_page("Too many tries. Wait a minute and try again.", 429)
+            wait = lan.locked_for()
+            if wait:
+                return _pin_page(f"Too many wrong PINs. Try again in {wait} seconds.", 429)
+            result = lan.sign_in(pin, client)
+            if result is None:
+                return _pin_page("That PIN didn't work. Check the code shown on your computer.",
+                                 401)
+            sid, _ = result
+            resp = RedirectResponse("/", status_code=303)
+            resp.set_cookie(LAN_COOKIE, sid, max_age=lan_mode.SESSION_TTL, path="/",
+                            httponly=True, secure=True, samesite="strict")
+            return resp
+
     @app.get("/", response_class=HTMLResponse)
     def index(request: Request, m: str = "") -> HTMLResponse:
+        if lan is not None:
+            sess = lan.session(request.cookies.get(LAN_COOKIE))
+            if sess is None:
+                return _page("pin.html", __MESSAGE__="")
+            return _page("index.html", __UNIDRIVE_TOKEN__=sess.csrf)
         if hosted is None:
             return _page("index.html", __UNIDRIVE_TOKEN__=token)
         sess = users.session(request.cookies.get(SESSION_COOKIE))
@@ -422,9 +477,20 @@ def create_app(drive: UnifiedDrive, token: str | None = None,
             return {"email": email, "disconnected": [g["label"] for g in gone],
                     "unavailable": sum(g["unavailable"] for g in gone)}
 
+    if lan is not None:
+        @app.post("/api/logout", dependencies=api)
+        def lan_logout(request: Request):
+            lan.end(request.cookies.get(LAN_COOKIE))
+            resp = JSONResponse({"ok": True})
+            resp.delete_cookie(LAN_COOKIE, path="/", secure=True, httponly=True,
+                               samesite="strict")
+            return resp
+
     @app.get("/api/me", dependencies=api)
     def me(request: Request):
         s = who(request)
+        if lan is not None:
+            return {"mode": "lan", "email": None, "role": "member"}
         if s is None:
             return {"mode": "local", "email": None, "role": "admin"}
         return {"mode": "hosted", "email": s.email, "role": s.member.role}
@@ -521,7 +587,7 @@ def create_app(drive: UnifiedDrive, token: str | None = None,
         configured = True if hosted else drive.accounts.client_configured()
         return {"client_configured": configured, "accounts": u["drives"], "pool": u["pool"]}
 
-    if hosted is None:
+    if hosted is None and lan is None:
         @app.post("/api/setup/client", dependencies=api)
         def setup_client(file: UploadFile = File(...)):
             raw = file.file.read(64 * 1024 + 1)
@@ -601,7 +667,7 @@ def create_app(drive: UnifiedDrive, token: str | None = None,
                                             "Please wait a moment.")
         return job.to_dict()
 
-    if hosted is None:
+    if hosted is None and lan is None:
         # Pairing moves the encryption key between this person's own computers. A hosted
         # server's key belongs to the operator (an environment variable) and is never shown.
         @app.get("/api/pairing/code", dependencies=api)
@@ -615,7 +681,7 @@ def create_app(drive: UnifiedDrive, token: str | None = None,
             replace = body.replace or not drive.has_stored_files()
             return {"ok": True, "client_installed": drive.apply_pairing(body.code, replace)}
 
-    if hosted is None:
+    if hosted is None and lan is None:
         # Add a computer by approval: the new one asks, one that has the key approves.
         @app.get("/api/pairing/backup", dependencies=api)
         def key_backup_status():
@@ -701,7 +767,7 @@ def create_app(drive: UnifiedDrive, token: str | None = None,
         jobs.cancel(job_id, "Sign-in cancelled.")
         return job.to_dict()
 
-    if hosted is None:
+    if hosted is None and lan is None:
         @app.post("/api/shutdown", dependencies=api)
         def shutdown():
             drive.request_cancel()  # running transfers stop and clean up before we exit

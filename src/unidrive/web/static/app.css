@@ -330,3 +330,7 @@ dialog input:focus { outline: 2px solid var(--accent); border-color: transparent
   .pool-text { text-align: left; }
   .me-email { display: none; }
 }
+
+.pin-input { display: block; width: 100%; box-sizing: border-box; margin: 0 0 12px; padding: 12px;
+  font: 600 22px/1.2 ui-monospace, Menlo, Consolas, monospace; letter-spacing: 0.15em;
+  text-align: center; border: 1px solid var(--border, #d0d5dd); border-radius: 10px; }
