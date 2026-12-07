@@ -235,6 +235,40 @@ after 7 days; tap **Publish app** under Audience in Google Auth Platform to stop
 
 ---
 
+## Use your files on an iPhone or any other phone or tablet
+
+There's no iPhone app yet, but your computer can share your files with any phone or tablet on the
+same Wi-Fi (or on your phone's hotspot). The computer keeps your key and does all the work. The
+phone just opens a web page.
+
+1. On the computer where UniDrive is set up, open a terminal in the UniDrive folder and run
+   `uv run unidrive share`.
+2. It prints an address like `https://192.168.1.20:8443/` and a **PIN**.
+3. On the phone, open that address in the browser. It warns that the connection isn't trusted,
+   because your computer made its own certificate. Check that the fingerprint shown matches the
+   one in the terminal, then continue.
+4. Type the PIN. Now you can browse, upload, download, rename, move and delete files.
+
+Press `Ctrl+C` in the terminal to stop sharing. Everyone is signed out straight away.
+
+<details>
+<summary><b>How is this kept safe?</b></summary>
+
+| | |
+|---|---|
+| **One PIN, one device** | The PIN is shown only on your computer and works once. After a device connects, a new PIN appears for the next one. Wrong guesses lock sign-in for a while, then retire the PIN. |
+| **Encrypted connection** | Everything between the phone and the computer uses HTTPS. |
+| **Files only** | A shared phone can't see or change your key, passphrase, pairing codes or Google accounts. Those stay on the computer. |
+| **Sessions end** | A phone is signed out after an hour unused or after 12 hours, and when you stop sharing. |
+| **Your network only** | Only share on a network you trust, such as your own Wi-Fi or hotspot, not a café or hotel network. |
+
+To listen on one network only (for example your hotspot), use `--bind <address>`. The computer
+must stay awake and running while you use it.
+
+</details>
+
+---
+
 ## Use UniDrive on more than one computer
 
 Signing in to Google lets a new computer see your **encrypted** pieces, but not the **key** that
@@ -427,6 +461,7 @@ UNIDRIVE_HOME=~/.unidrive-demo uv run unidrive serve     # opens http://127.0.0.
 | Command | What it does |
 |---|---|
 | `unidrive serve` | Start the web app (this computer only) |
+| `unidrive share` | Share your files with a phone or tablet on the same network (HTTPS, one-time PIN) |
 | `unidrive sync` | Read the drives now and update this computer's file list |
 | `unidrive ls [/path]` | List a folder |
 | `unidrive put FILE [/dest]` | Upload (`--overwrite` to replace; `--to ACCOUNT` one or more times to choose accounts) |

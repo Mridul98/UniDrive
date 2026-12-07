@@ -357,6 +357,82 @@ def serve(port: int = typer.Option(8765, min=0, max=65535, help=(
                 forwarded_allow_ips=os.environ.get("FORWARDED_ALLOW_IPS", "127.0.0.1"))
 
 
+@app.command()
+def share(port: int = typer.Option(8443, min=1, max=65535, help="Port to listen on."),
+          bind: str = typer.Option("0.0.0.0", help=(
+              "Address to listen on. The default is every network this computer is on; give "
+              "one address (for example a hotspot's) to listen on that network only.")),
+          address: list[str] = typer.Option(None, "--address", help=(
+              "An extra name or address this computer is reached by (repeatable).")),
+          ):
+    """Use your files from a phone or tablet on the same network.
+
+    This computer keeps the key and does the work; the other device just opens a web page.
+    You sign in on it with a one-time PIN shown here. Stop sharing with Ctrl+C.
+    """
+    import ipaddress
+    import re
+
+    import uvicorn
+
+    from .web import lan as lan_mode
+    from .web.app import create_app
+
+    try:
+        bind_ip = ipaddress.IPv4Address(bind)
+    except ValueError:
+        typer.secho("Error: --bind must be an IPv4 address such as 192.168.1.20.",
+                    fg=typer.colors.RED, err=True)
+        raise typer.Exit(1)
+    addresses = lan_mode.local_addresses()
+    if not bind_ip.is_unspecified:
+        addresses = [str(bind_ip)] if not bind_ip.is_loopback else []
+    names = lan_mode.host_names()
+    for extra in address or []:
+        try:
+            addresses.append(str(ipaddress.IPv4Address(extra)))
+        except ValueError:
+            if not re.fullmatch(r"[A-Za-z0-9.-]{1,253}", extra):
+                typer.secho(f"Error: {extra!r} is not a valid name or address.",
+                            fg=typer.colors.RED, err=True)
+                raise typer.Exit(1)
+            names.append(extra.lower())
+    addresses = sorted(set(addresses))
+    if not addresses:
+        typer.secho("Error: this computer isn't on a network. Connect to Wi-Fi (or turn on "
+                    "your phone's hotspot) and try again.", fg=typer.colors.RED, err=True)
+        raise typer.Exit(1)
+
+    drive = _drive(pool_manifest=True)
+    drive.cleanup_temp()
+    cert, key, fingerprint = lan_mode.ensure_certificate(drive.settings.home / "lan",
+                                                         addresses, names)
+    typer.secho("UniDrive is shared on your network. Only share on a network you trust "
+                "(your own Wi-Fi or hotspot).", fg=typer.colors.GREEN)
+    typer.echo("On the other device, open one of:")
+    for a in addresses:
+        typer.echo(f"  https://{a}:{port}/")
+    typer.echo("The browser will warn that the certificate is not trusted: this computer made "
+               "it itself.\nIf the fingerprint it shows matches the one below, continue.")
+    typer.echo(f"  Certificate fingerprint (SHA-256): {fingerprint}")
+
+    def show_pin(pin: str) -> None:
+        typer.secho(f"\n  PIN for the next device: {lan_mode.format_pin(pin)}",
+                    fg=typer.colors.YELLOW, bold=True)
+        typer.echo("  (it works once; a new one appears here after a device connects)\n")
+
+    lan = lan_mode.LanAuth(sorted(set(names) | set(addresses)), on_pin=show_pin)
+    application = create_app(drive, lan=lan)
+    _start_auto_sync(drive)
+    server = uvicorn.Server(uvicorn.Config(application, host=str(bind_ip), port=port,
+                                           ssl_certfile=str(cert), ssl_keyfile=str(key),
+                                           log_level="warning", server_header=False))
+    try:
+        server.run()
+    finally:
+        lan.end_all()   # nothing stays signed in once sharing stops
+
+
 def _start_auto_sync(drive: UnifiedDrive) -> None:
     """Pick up other computers' changes in the background (UNIDRIVE_SYNC_SECONDS, 0 = off)."""
     import threading

@@ -47,7 +47,8 @@ async function api(method, url, body) {
     opts.body = JSON.stringify(body);
   }
   const res = await fetch(url, opts);
-  if (res.status === 401 && ME.mode === "hosted") { location.assign("/"); throw new Error("Signed out"); }
+  // Only hosted and shared (LAN) sessions can expire; local mode never answers 401.
+  if (res.status === 401) { location.assign("/"); throw new Error("Signed out"); }
   if (!res.ok) throw await apiError(res);
   return res.json();
 }
@@ -172,8 +173,8 @@ async function loadFiles() {
       const acts = el("div", { class: "row-actions" });
       if (!e.is_dir) acts.append(
         el("button", { class: "icon-btn", text: "Download", onclick: () => download(e) }),
-        el("button", { class: "icon-btn", text: "Locations", title: "Choose which accounts keep this file",
-          onclick: () => editLocations(e) }));
+        ...(ME.mode === "lan" ? [] : [el("button", { class: "icon-btn", text: "Locations", title: "Choose which accounts keep this file",
+          onclick: () => editLocations(e) })]));
       acts.append(
         el("button", { class: "icon-btn", text: "Rename", onclick: () => rename(e) }),
         el("button", { class: "icon-btn", text: "Move", onclick: () => move(e) }),
@@ -778,6 +779,13 @@ function showReturnMessage() {
     $("me").hidden = false;
     $("me-email").textContent = ME.email;
     $("tab-members").hidden = false;
+  }
+  if (ME.mode === "lan") {
+    // Shared from a computer: files only. Accounts, keys and placement stay on that computer.
+    $("me").hidden = false;
+    $("me-email").textContent = "Shared from your computer";
+    document.querySelector('[data-view="accounts"]').hidden = true;
+    $("btn-saveto").hidden = true;
   }
   showReturnMessage();
   const startView = location.hash.slice(1);

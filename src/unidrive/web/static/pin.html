@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Connect · UniDrive</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body class="login-page">
+  <main class="login">
+    <img src="/static/logo.svg" width="56" height="56" alt="">
+    <h1>UniDrive</h1>
+    <p class="muted">Enter the PIN shown on your computer.</p>
+    <p class="login-msg">__MESSAGE__</p>
+    <form method="post" action="/auth/pin" autocomplete="off">
+      <input name="pin" type="text" inputmode="text" autocapitalize="characters"
+             autocorrect="off" spellcheck="false" maxlength="12" required autofocus
+             placeholder="XXXX-XXXX" aria-label="PIN" class="pin-input">
+      <button class="btn primary" type="submit">Connect</button>
+    </form>
+    <p class="hint">Each PIN works once, for one device.</p>
+  </main>
+</body>
+</html>
