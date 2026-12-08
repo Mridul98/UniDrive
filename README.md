@@ -205,6 +205,13 @@ not sign in to each account.
 The pairing code unlocks all your files, so show it only to your own devices, and hide it again
 when you are done.
 
+**Starting from scratch?** You don't need a computer first. On the sign-in screen tap **New to
+UniDrive? Create a new pool**, enter your Google client (or follow the walkthrough to make one),
+choose a passphrase and sign in to one Google account. The phone makes your key, locks it with the
+passphrase, and sets up the pool. Later you can add more Google accounts, and open the same pool on
+another phone or computer with that passphrase. Write the passphrase down: nobody can reset it. If
+the Google account already has a pool, the app tells you to open it instead of creating a second one.
+
 <details>
 <summary><b>No computer set up yet? Create the Google sign-in client on the phone</b></summary>
 
