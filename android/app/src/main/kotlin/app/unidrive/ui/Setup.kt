@@ -78,6 +78,14 @@ fun SetupScreen(model: AppModel) {
         }
         return
     }
+    var creating by rememberSaveable { mutableStateOf(false) }
+    if (creating) {
+        CreatePoolScreen(
+            model, clientId, secret, { clientId = it }, { secret = it },
+            onGuide = { guide = true }, onBack = { creating = false; model.message = null },
+        )
+        return
+    }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 48.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -148,6 +156,7 @@ fun SetupScreen(model: AppModel) {
             enabled = if (byCode) code.isNotBlank() else pass.isNotBlank(),
         ) { Text("Sign in with Google") }
         androidx.compose.material3.TextButton({ byCode = !byCode }) { Text(if (byCode) "Use my passphrase instead" else "Use a pairing code instead") }
+        androidx.compose.material3.TextButton({ model.message = null; creating = true }) { Text("New to UniDrive? Create a new pool") }
         Text(
             "Your files stay encrypted on your own Google drives. This phone keeps your key locked in its secure storage.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,

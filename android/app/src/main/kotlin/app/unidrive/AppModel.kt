@@ -30,6 +30,7 @@ import app.unidrive.engine.GoogleCredentials
 import app.unidrive.engine.InvalidInputException
 import app.unidrive.engine.OAuthLoopback
 import app.unidrive.engine.PoolConnector
+import app.unidrive.engine.PoolCreator
 import app.unidrive.engine.PoolReader
 import app.unidrive.engine.PoolScanner
 import app.unidrive.engine.ScanResult
@@ -191,6 +192,45 @@ class AppModel(private val app: Application) {
         }
         open(key, creds, backend, accountId, email)
         vault.save(Saved(Codes.keyText(key), clientId, clientSecret, creds.refreshToken, accountId, email, backend.folderId))
+    }
+
+    /**
+     * Starts a brand-new pool from this phone: signs in to one Google account, makes a key, locks
+     * it with [passphrase] on the drive, and writes the pool's first manifest.
+     */
+    fun createPool(clientId: String, clientSecret: String, passphrase: String) {
+        message = null
+        cancelSignIn.set(false)
+        scope.launch {
+            try {
+                keepAlive("Creating your pool…") { createNew(clientId.trim(), clientSecret.trim(), passphrase) }
+            } catch (e: CancelledException) {
+                message = "Sign-in was cancelled."
+                stage = Stage.Setup
+            } catch (e: UniDriveException) {
+                message = e.message
+                stage = Stage.Setup
+            } catch (e: Exception) {
+                message = "Something went wrong: ${e.message}"
+                stage = Stage.Setup
+            }
+        }
+    }
+
+    private fun createNew(clientId: String, clientSecret: String, passphrase: String) {
+        if (clientId.isBlank() || clientSecret.isBlank()) throw InvalidInputException("Enter the Google client ID and secret.")
+        PoolCreator.checkPassphrase(passphrase)   // before opening Google, so a typo costs nothing
+        stage = Stage.Working("Waiting for you to sign in to Google in the browser…", cancellable = true)
+        val creds = OAuthLoopback(clientId, clientSecret, { url ->
+            app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }, http).signIn(cancelSignIn)
+        stage = Stage.Working("Setting up your pool…")
+        val backend = DriveBackend.connect(creds, null, http)
+        val (accountId, email) = backend.whoami()
+        stage = Stage.Working("Locking your pool with your passphrase…")
+        val created = PoolCreator.create(backend, accountId, email, creds, backend.folderId, passphrase, device())
+        open(created.master, creds, backend, accountId, email)
+        vault.save(Saved(created.keyText, clientId, clientSecret, creds.refreshToken, accountId, email, backend.folderId))
     }
 
     // ------------------------------------------------------------------ the pool

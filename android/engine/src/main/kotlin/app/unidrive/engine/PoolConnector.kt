@@ -39,7 +39,7 @@ object PoolConnector {
         val fp = Codes.fingerprint(master)
         val refs = first.listObjects(mapOf("ud_kind" to "manifest")).toList()
         if (refs.isEmpty()) {
-            throw NotFoundException("No pool manifest was found on this Google account. Open UniDrive on a computer that uses this pool and press Refresh, then try again.")
+            throw NotFoundException("No UniDrive pool was found on this Google account. If this is your first time, go back and choose \"Create a new pool\". If your pool is on a computer, open UniDrive there and press Refresh, then try again.")
         }
         val mine = refs.filter { it.properties["ud_kfp"] == fp }.maxByOrNull { it.created }
             ?: throw IntegrityException("This account's pool was set up with a different key. Check the pairing code or passphrase.")
