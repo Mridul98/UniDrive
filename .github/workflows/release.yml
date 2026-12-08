@@ -2,6 +2,8 @@ name: Release
 
 # When `version` in desktop/package.json changes on main, publish a GitHub release tagged
 # v<version> and attach the Windows, macOS and Android installers. Nothing happens if that tag exists.
+# The release is created as a draft, the installers are attached, and only then is it published:
+# GitHub's immutable releases refuse new files once a release is public.
 on:
   push:
     branches: [main]
@@ -31,10 +33,15 @@ jobs:
           fi
           tag="v$version"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          if gh release view "$tag" >/dev/null 2>&1; then
+          # Look at drafts too: a published release is final, but a draft left by a failed run
+          # is cleared so the release can be built again.
+          state=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate \
+            --jq ".[] | select(.tag_name == \"$tag\") | if .draft then \"draft\" else \"published\" end" | head -n 1)
+          if [ "$state" = "published" ]; then
             echo "Release $tag already exists; nothing to do."
             echo "create=false" >> "$GITHUB_OUTPUT"
           else
+            if [ "$state" = "draft" ]; then gh release delete "$tag" --yes; fi
             echo "create=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -50,9 +57,9 @@ jobs:
             | jq --arg since "${since:-1970-01-01T00:00:00Z}" '[.[] | select(.mergedAt > $since)]' \
             | python3 .github/scripts/release_notes.py > notes.md
           if [ -s notes.md ]; then
-            gh release create "$TAG" --target "$GITHUB_SHA" --title "UniDrive ${TAG#v}" --notes-file notes.md
+            gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "UniDrive ${TAG#v}" --notes-file notes.md
           else
-            gh release create "$TAG" --target "$GITHUB_SHA" --title "UniDrive ${TAG#v}" --generate-notes
+            gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "UniDrive ${TAG#v}" --generate-notes
           fi
 
   windows:
@@ -76,3 +83,17 @@ jobs:
     with:
       release_tag: ${{ needs.prepare.outputs.tag }}
     secrets: inherit
+
+  publish:
+    needs: [prepare, windows, macos, android]
+    if: needs.prepare.outputs.create == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          gh release view "$TAG" --json assets -q '.assets[].name'
+          gh release edit "$TAG" --draft=false
