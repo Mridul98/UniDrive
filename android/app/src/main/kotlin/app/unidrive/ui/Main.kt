@@ -50,6 +50,7 @@ fun UniDriveRoot(model: AppModel) {
             when (model.stage) {
                 Stage.Loading -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
                 Stage.Setup, is Stage.Working -> if (model.pool == null || model.stage == Stage.Setup) SetupScreen(model) else Home(model)
+                is Stage.Passphrase -> PassphraseScreen(model, model.stage as Stage.Passphrase)
                 Stage.Ready -> Home(model)
             }
         }

@@ -86,6 +86,12 @@ fun SetupScreen(model: AppModel) {
         )
         return
     }
+    // The usual way in: just sign in with Google. Codes and your own client are for the other ways.
+    var advanced by rememberSaveable { mutableStateOf(false) }
+    if (model.builtInClient != null && !advanced) {
+        GoogleFirstScreen(model, onOther = { model.message = null; advanced = true })
+        return
+    }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 48.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -161,5 +167,84 @@ fun SetupScreen(model: AppModel) {
             "Your files stay encrypted on your own Google drives. This phone keeps your key locked in its secure storage.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+/** First screen when the app has its own Google client: one button, no code. */
+@Composable
+private fun GoogleFirstScreen(model: AppModel, onOther: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 48.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        androidx.compose.foundation.Image(
+            androidx.compose.ui.res.painterResource(app.unidrive.R.drawable.logo), null,
+            Modifier.size(72.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp)),
+        )
+        Text("UniDrive", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
+        Text("Welcome", style = MaterialTheme.typography.titleLarge)
+        Text(
+            "Sign in with the Google account you want to start with. If it already has a UniDrive pool you'll open it; " +
+                "if not, you'll create one. You can add more accounts later.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        model.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        Spacer(Modifier.height(4.dp))
+        Button(model::signInWithGoogle, Modifier.fillMaxWidth()) { Text("Sign in with Google") }
+        androidx.compose.material3.TextButton(onOther) { Text("I have a pairing code, or want to use my own Google client") }
+        Text(
+            "Your files stay encrypted on your own Google drives. This phone keeps your key locked in its secure storage.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** After signing in: the passphrase that opens the account's pool, or that will protect a new one. */
+@Composable
+fun PassphraseScreen(model: AppModel, step: Stage.Passphrase) {
+    var pass by rememberSaveable { mutableStateOf("") }
+    var again by rememberSaveable { mutableStateOf("") }
+    var problem by rememberSaveable { mutableStateOf<String?>(null) }
+    var makeNew by rememberSaveable { mutableStateOf(false) }
+    val opening = step.poolExists && !makeNew
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 48.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        androidx.compose.material3.TextButton(model::cancelPending) { Text("Back") }
+        Text(
+            if (opening) "Open your pool" else "Create your pool",
+            style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary,
+        )
+        Text("Signed in as ${step.email}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            if (opening) "Enter the passphrase you chose when you made this pool. If the account has several pools, the passphrase picks which one opens."
+            else (if (step.poolExists) "This will start another pool on this account, with its own key. Choose a passphrase that is different from your other pools'. " else "This account has no UniDrive pool yet, so we'll start one. ") + "Choose a passphrase: it opens your pool on a new phone or computer. " +
+                "Nobody can reset it for you, so write it down somewhere safe. Use at least 14 characters; four or five unrelated words work well.",
+        )
+        OutlinedTextField(pass, { pass = it; problem = null }, Modifier.fillMaxWidth(), label = { Text("Passphrase") }, singleLine = true,
+            visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+        if (!opening) {
+            OutlinedTextField(again, { again = it; problem = null }, Modifier.fillMaxWidth(), label = { Text("Type it again") }, singleLine = true,
+                visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+        }
+        (problem ?: model.message)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        Button(
+            onClick = {
+                problem = when {
+                    opening -> null
+                    pass != again -> "The two passphrases don't match."
+                    else -> runCatching { app.unidrive.engine.PoolCreator.checkPassphrase(pass) }.exceptionOrNull()?.message
+                }
+                if (problem == null) model.finishWithPassphrase(pass, makeNew)
+            },
+            Modifier.fillMaxWidth(),
+            enabled = pass.isNotBlank() && (opening || again.isNotBlank()),
+        ) { Text(if (opening) "Open pool" else "Create pool") }
+        if (step.poolExists) {
+            androidx.compose.material3.TextButton({ makeNew = !makeNew; problem = null; model.message = null }) {
+                Text(if (makeNew) "Open an existing pool instead" else "Create another pool on this account")
+            }
+        }
     }
 }

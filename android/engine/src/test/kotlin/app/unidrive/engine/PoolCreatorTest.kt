@@ -85,4 +85,27 @@ class PoolCreatorTest {
         assertEquals("folder1", a.folderId)
         assertTrue(a.creds!!.contains("refresh-1"))
     }
+
+    @Test fun `a second pool can be made on the same account and each opens with its own passphrase`() {
+        val b = MemoryBackend()
+        val first = create(b)
+        val second = PoolCreator.create(b, "P1", "me@x.com", creds, "folder1", "another long passphrase", device, allowExisting = true)
+        assertTrue(!first.master.contentEquals(second.master))
+        assertEquals(first.keyText, PoolConnector.unlockWithPassphrase(b, pass))
+        assertEquals(second.keyText, PoolConnector.unlockWithPassphrase(b, "another long passphrase"))
+        assertEquals(2, b.listObjects(mapOf("ud_kind" to "manifest")).count())
+        // The first pool still opens, with its own manifest.
+        val open = PoolConnector.open(first.master, b, "P1", "me@x.com", identityOf = { "P1" }, connect = { _, _ -> error("none") })
+        assertEquals(listOf("P1"), open.accounts.map { it.id })
+    }
+
+    @Test fun `a second pool cannot reuse a passphrase that already opens one`() {
+        val b = MemoryBackend()
+        create(b)
+        val e = assertFailsWith<InvalidInputException> {
+            PoolCreator.create(b, "P1", "me@x.com", creds, "folder1", pass, device, allowExisting = true)
+        }
+        assertTrue("already opens a pool" in e.message!!)
+        assertEquals(1, b.listObjects(mapOf("ud_kind" to "manifest")).count())
+    }
 }

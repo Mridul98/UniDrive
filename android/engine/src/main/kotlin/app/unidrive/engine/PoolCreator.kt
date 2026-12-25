@@ -29,15 +29,22 @@ object PoolCreator {
 
     /**
      * [backend] is the account's UniDrive folder ([id] and [label] are its Google id and email).
-     * Refuses an account that already has a pool, so a second key can never be started beside it.
+     * Refuses an account that already has a pool, so a second key is never started beside it by accident.
+     * With [allowExisting] (the person asked for another pool) it goes ahead, except when [passphrase]
+     * already opens a pool here, since two pools sharing one passphrase could not be told apart.
+     * Other pools' objects are never touched: manifests are matched by key.
      */
     fun create(
         backend: StorageBackend, id: String, label: String, creds: GoogleCredentials, folderId: String,
-        passphrase: String, device: DeviceInfo?,
+        passphrase: String, device: DeviceInfo?, allowExisting: Boolean = false,
         random: SecureRandom = SecureRandom(), now: Double = System.currentTimeMillis() / 1000.0,
     ): CreatedPool {
         checkPassphrase(passphrase)
-        if (backend.listObjects(mapOf("ud_kind" to "manifest")).any()) {
+        if (allowExisting) {
+            if (PoolConnector.unlockWithPassphrase(backend, passphrase) != null) {
+                throw InvalidInputException("That passphrase already opens a pool on $label. Choose a different one for the new pool.")
+            }
+        } else if (backend.listObjects(mapOf("ud_kind" to "manifest")).any()) {
             throw InvalidInputException("$label already has a UniDrive pool. Go back and open it with your passphrase or a pairing code instead of creating a new one.")
         }
         val master = ByteArray(32).also(random::nextBytes)

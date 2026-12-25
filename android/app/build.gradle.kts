@@ -20,6 +20,12 @@ android {
         targetSdk = 36
         versionCode = unidriveVersionCode
         versionName = unidriveVersion
+        // UniDrive's own Google client (a Desktop-type client; installed apps can't keep it secret, and Google
+        // expects that). It comes from the environment (CI secrets), never from the repo. Without it the app
+        // falls back to asking for the person's own client.
+        fun quoted(v: String?) = "\"" + (v ?: "").replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+        buildConfigField("String", "GOOGLE_CLIENT_ID", quoted(System.getenv("UNIDRIVE_GOOGLE_CLIENT_ID")))
+        buildConfigField("String", "GOOGLE_CLIENT_SECRET", quoted(System.getenv("UNIDRIVE_GOOGLE_CLIENT_SECRET")))
     }
 
     // The release key comes from the environment (CI secrets, or a local shell), never from the repo.
@@ -40,7 +46,7 @@ android {
         }
     }
 
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
