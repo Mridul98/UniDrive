@@ -104,7 +104,7 @@ fun GoogleSetupGuide(onClose: () -> Unit, onClient: (GoogleClient) -> Unit) {
         if (uri == null) return@rememberLauncherForActivityResult
         error = try {
             // One byte more than the cap, so an oversized file is refused rather than cut short.
-            val raw = context.contentResolver.openInputStream(uri)?.use { readUpTo(it, 16 * 1024 + 1)   // InputStream.readNBytes needs Android 13 }
+            val raw = context.contentResolver.openInputStream(uri)?.use { readUpTo(it, 16 * 1024 + 1) }   // not readNBytes: that needs Android 13
                 ?: throw java.io.IOException("Could not open that file.")
             onClient(GoogleClientFile.parse(raw))
             null
