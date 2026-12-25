@@ -195,7 +195,11 @@ class AppModel(private val app: Application) {
                     if (p.exists && !makeNew) {
                         stage = Stage.Working("Unlocking with your passphrase…")
                         val keyText = PoolConnector.unlockWithPassphrase(p.backend, passphrase)
-                            ?: throw InvalidInputException("That passphrase did not open this pool. Check it and try again.")
+                            ?: throw InvalidInputException(
+                                if (p.backend.listObjects(mapOf("ud_kind" to "keyslot")).any())
+                                    "That passphrase did not open a pool on this account. Check it and try again, or use a pairing code."
+                                else
+                                    "This account's pool has no passphrase set. Use a pairing code from a computer (Settings, Pair another computer), or set a passphrase there first.")
                         val key = Codes.masterOf(keyText)
                         open(key, p.creds, p.backend, p.id, p.email)
                         vault.save(Saved(Codes.keyText(key), p.clientId, p.clientSecret, p.creds.refreshToken, p.id, p.email, p.backend.folderId))
@@ -210,6 +214,27 @@ class AppModel(private val app: Application) {
                 }
             } catch (e: UniDriveException) {
                 message = e.message; stage = Stage.Passphrase(p.email, p.exists)   // stay signed in; try again
+            } catch (e: Exception) {
+                message = "Something went wrong: ${e.message}"; stage = Stage.Passphrase(p.email, p.exists)
+            }
+        }
+    }
+
+    /** Opens the signed-in account's pool with a pairing code instead of a passphrase. */
+    fun finishWithCode(code: String) {
+        val p = pending ?: run { stage = Stage.Setup; return }
+        message = null
+        scope.launch {
+            try {
+                keepAlive("Opening your pool…") {
+                    val key = Codes.parse(code).master   // the client in a UD2 code is not needed: this phone already signed in
+                    stage = Stage.Working("Opening your pool…")
+                    open(key, p.creds, p.backend, p.id, p.email)
+                    vault.save(Saved(Codes.keyText(key), p.clientId, p.clientSecret, p.creds.refreshToken, p.id, p.email, p.backend.folderId))
+                    pending = null
+                }
+            } catch (e: UniDriveException) {
+                message = e.message; stage = Stage.Passphrase(p.email, p.exists)
             } catch (e: Exception) {
                 message = "Something went wrong: ${e.message}"; stage = Stage.Passphrase(p.email, p.exists)
             }
