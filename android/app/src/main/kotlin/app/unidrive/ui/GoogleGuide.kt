@@ -104,7 +104,7 @@ fun GoogleSetupGuide(onClose: () -> Unit, onClient: (GoogleClient) -> Unit) {
         if (uri == null) return@rememberLauncherForActivityResult
         error = try {
             // One byte more than the cap, so an oversized file is refused rather than cut short.
-            val raw = context.contentResolver.openInputStream(uri)?.use { it.readNBytes(16 * 1024 + 1) }
+            val raw = context.contentResolver.openInputStream(uri)?.use { readUpTo(it, 16 * 1024 + 1)   // InputStream.readNBytes needs Android 13 }
                 ?: throw java.io.IOException("Could not open that file.")
             onClient(GoogleClientFile.parse(raw))
             null
@@ -195,4 +195,16 @@ fun GoogleSetupGuide(onClose: () -> Unit, onClient: (GoogleClient) -> Unit) {
             if (step < titles.lastIndex) Button(onClick = { step += 1 }, Modifier.weight(1f)) { Text("Done, next") }
         }
     }
+}
+
+/** Reads at most [max] bytes. (Not InputStream.readNBytes, which only exists on Android 13 and later.) */
+private fun readUpTo(input: java.io.InputStream, max: Int): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buf = ByteArray(4096)
+    while (out.size() < max) {
+        val n = input.read(buf, 0, minOf(buf.size, max - out.size()))
+        if (n < 0) break
+        out.write(buf, 0, n)
+    }
+    return out.toByteArray()
 }
