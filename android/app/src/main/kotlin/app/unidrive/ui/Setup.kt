@@ -115,27 +115,7 @@ fun SetupScreen(model: AppModel) {
 
         // The usual way in comes first and alone; the other way is one tap away.
         if (byCode) {
-            val clipboard = androidx.compose.ui.platform.LocalContext.current.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-            OutlinedTextField(code, { code = it }, Modifier.fillMaxWidth(), label = { Text("Pairing code") }, minLines = 3, maxLines = 5)
-            val context = androidx.compose.ui.platform.LocalContext.current
-            var scanNote by rememberSaveable { mutableStateOf<String?>(null) }
-            // The scanner is a Google Play services screen, so it needs no camera permission here.
-            Button(
-                onClick = {
-                    scanNote = null
-                    val options = com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions.Builder()
-                        .setBarcodeFormats(com.google.mlkit.vision.barcode.common.Barcode.FORMAT_QR_CODE).build()
-                    com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(context, options).startScan()
-                        .addOnSuccessListener { b -> b.rawValue?.trim()?.takeIf { it.startsWith("UD") }?.let { code = it } ?: run { scanNote = "That QR code is not a UniDrive pairing code." } }
-                        .addOnCanceledListener { }
-                        .addOnFailureListener { scanNote = "Scanning isn't available on this phone. Paste the code instead." }
-                },
-                Modifier.fillMaxWidth(),
-            ) { Ic(app.unidrive.R.drawable.ic_scan, size = 18.dp); Spacer(Modifier.width(8.dp)); Text("Scan QR code") }
-            scanNote?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-            OutlinedButton({ clipboard.primaryClip?.getItemAt(0)?.text?.toString()?.let { code = it.trim() } }) {
-                Ic(app.unidrive.R.drawable.ic_paste, size = 18.dp); Spacer(Modifier.width(8.dp)); Text("Or paste from clipboard")
-            }
+            PairingCodeInput(code, { code = it })
             Expandable("Where do I get a code?") {
                 Step(1, "On a computer where UniDrive is set up, open Settings and choose Pair another computer, then Show code. A QR code appears.")
                 Step(2, "Tap Scan QR code here and point the camera at it. Or copy the code, send it to this phone and paste it above.")
@@ -206,6 +186,8 @@ fun PassphraseScreen(model: AppModel, step: Stage.Passphrase) {
     var again by rememberSaveable { mutableStateOf("") }
     var problem by rememberSaveable { mutableStateOf<String?>(null) }
     var makeNew by rememberSaveable { mutableStateOf(false) }
+    var byCode by rememberSaveable { mutableStateOf(false) }
+    var code by rememberSaveable { mutableStateOf("") }
     val opening = step.poolExists && !makeNew
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 48.dp),
@@ -222,6 +204,15 @@ fun PassphraseScreen(model: AppModel, step: Stage.Passphrase) {
             else (if (step.poolExists) "This will start another pool on this account, with its own key. Choose a passphrase that is different from your other pools'. " else "This account has no UniDrive pool yet, so we'll start one. ") + "Choose a passphrase: it opens your pool on a new phone or computer. " +
                 "Nobody can reset it for you, so write it down somewhere safe. Use at least 14 characters; four or five unrelated words work well.",
         )
+        if (opening && byCode) {
+            Text("Get the pairing code from a computer where UniDrive is set up: Settings, Pair another computer, Show code. Then scan the QR code or paste the code.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            PairingCodeInput(code, { code = it })
+            model.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            Button({ model.finishWithCode(code) }, Modifier.fillMaxWidth(), enabled = code.isNotBlank()) { Text("Open pool") }
+            androidx.compose.material3.TextButton({ byCode = false; model.message = null }) { Text("Use my passphrase instead") }
+            return@Column
+        }
         OutlinedTextField(pass, { pass = it; problem = null }, Modifier.fillMaxWidth(), label = { Text("Passphrase") }, singleLine = true,
             visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
         if (!opening) {
@@ -241,10 +232,39 @@ fun PassphraseScreen(model: AppModel, step: Stage.Passphrase) {
             Modifier.fillMaxWidth(),
             enabled = pass.isNotBlank() && (opening || again.isNotBlank()),
         ) { Text(if (opening) "Open pool" else "Create pool") }
+        if (opening) {
+            androidx.compose.material3.TextButton({ byCode = true; model.message = null }) { Text("I don't have a passphrase: use a pairing code") }
+        }
         if (step.poolExists) {
             androidx.compose.material3.TextButton({ makeNew = !makeNew; problem = null; model.message = null }) {
                 Text(if (makeNew) "Open an existing pool instead" else "Create another pool on this account")
             }
         }
+    }
+}
+
+/** A box for a pairing code, with a QR scanner and a paste button. */
+@Composable
+private fun PairingCodeInput(code: String, onCode: (String) -> Unit) {
+    val clipboard = androidx.compose.ui.platform.LocalContext.current.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+    OutlinedTextField(code, onCode, Modifier.fillMaxWidth(), label = { Text("Pairing code") }, minLines = 3, maxLines = 5)
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var scanNote by rememberSaveable { mutableStateOf<String?>(null) }
+    // The scanner is a Google Play services screen, so it needs no camera permission here.
+    Button(
+        onClick = {
+            scanNote = null
+            val options = com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions.Builder()
+                .setBarcodeFormats(com.google.mlkit.vision.barcode.common.Barcode.FORMAT_QR_CODE).build()
+            com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(context, options).startScan()
+                .addOnSuccessListener { b -> b.rawValue?.trim()?.takeIf { it.startsWith("UD") }?.let(onCode) ?: run { scanNote = "That QR code is not a UniDrive pairing code." } }
+                .addOnCanceledListener { }
+                .addOnFailureListener { scanNote = "Scanning isn't available on this phone. Paste the code instead." }
+        },
+        Modifier.fillMaxWidth(),
+    ) { Ic(app.unidrive.R.drawable.ic_scan, size = 18.dp); Spacer(Modifier.width(8.dp)); Text("Scan QR code") }
+    scanNote?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+    OutlinedButton({ clipboard.primaryClip?.getItemAt(0)?.text?.toString()?.let { onCode(it.trim()) } }) {
+        Ic(app.unidrive.R.drawable.ic_paste, size = 18.dp); Spacer(Modifier.width(8.dp)); Text("Or paste from clipboard")
     }
 }

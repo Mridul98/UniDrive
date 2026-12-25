@@ -26,7 +26,9 @@ class KeepAliveService : Service() {
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setOngoing(true)
             .build()
-        startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        // The service type is only accepted from Android 10; on 8 and 9 the plain call is the only one.
+        if (android.os.Build.VERSION.SDK_INT >= 29) startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        else startForeground(1, note)
         return START_NOT_STICKY
     }
 

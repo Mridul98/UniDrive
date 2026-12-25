@@ -73,7 +73,7 @@ object ManifestSync {
         return try {
             val blob = ByteArrayOutputStream().also { backend.download(ref.remoteId, it) }.toByteArray()
             val plain = ByteArrayOutputStream().also { Crypto.decryptPiece(master, ByteArrayInputStream(blob), it) }
-            val o = json.parseToJsonElement(plain.toString(Charsets.UTF_8)).jsonObject
+            val o = json.parseToJsonElement(String(plain.toByteArray(), Charsets.UTF_8)).jsonObject
             if (o["v"]?.jsonPrimitive?.content != "1") return null
             Remote(
                 (o["accounts"] as? JsonArray ?: return null).mapNotNull { it as? JsonObject }.filter(::validAccount).associateBy { it.str("external_id")!! },

@@ -49,7 +49,7 @@ data class Manifest(
             val plain = ByteArrayOutputStream()
             Crypto.decryptPiece(master, ByteArrayInputStream(blob), plain)
             val m = try {
-                json.decodeFromString<Manifest>(plain.toString(Charsets.UTF_8))
+                json.decodeFromString<Manifest>(String(plain.toByteArray(), Charsets.UTF_8))
             } catch (e: Exception) {
                 throw IntegrityException("The pool manifest could not be read.")
             }
