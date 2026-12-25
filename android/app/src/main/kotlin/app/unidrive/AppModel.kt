@@ -186,13 +186,13 @@ class AppModel(private val app: Application) {
     }
 
     /** Step 2: the passphrase opens the account's pool, or (if it has none) becomes the new pool's passphrase. */
-    fun finishWithPassphrase(passphrase: String) {
+    fun finishWithPassphrase(passphrase: String, makeNew: Boolean = false) {
         val p = pending ?: run { stage = Stage.Setup; return }
         message = null
         scope.launch {
             try {
                 keepAlive("Opening your pool…") {
-                    if (p.exists) {
+                    if (p.exists && !makeNew) {
                         stage = Stage.Working("Unlocking with your passphrase…")
                         val keyText = PoolConnector.unlockWithPassphrase(p.backend, passphrase)
                             ?: throw InvalidInputException("That passphrase did not open this pool. Check it and try again.")
@@ -202,7 +202,7 @@ class AppModel(private val app: Application) {
                     } else {
                         PoolCreator.checkPassphrase(passphrase)
                         stage = Stage.Working("Setting up your pool…")
-                        val created = PoolCreator.create(p.backend, p.id, p.email, p.creds, p.backend.folderId, passphrase, device())
+                        val created = PoolCreator.create(p.backend, p.id, p.email, p.creds, p.backend.folderId, passphrase, device(), allowExisting = p.exists)
                         open(created.master, p.creds, p.backend, p.id, p.email)
                         vault.save(Saved(created.keyText, p.clientId, p.clientSecret, p.creds.refreshToken, p.id, p.email, p.backend.folderId))
                     }

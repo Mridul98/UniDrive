@@ -205,24 +205,26 @@ fun PassphraseScreen(model: AppModel, step: Stage.Passphrase) {
     var pass by rememberSaveable { mutableStateOf("") }
     var again by rememberSaveable { mutableStateOf("") }
     var problem by rememberSaveable { mutableStateOf<String?>(null) }
+    var makeNew by rememberSaveable { mutableStateOf(false) }
+    val opening = step.poolExists && !makeNew
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 48.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         androidx.compose.material3.TextButton(model::cancelPending) { Text("Back") }
         Text(
-            if (step.poolExists) "Open your pool" else "Create your pool",
+            if (opening) "Open your pool" else "Create your pool",
             style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary,
         )
         Text("Signed in as ${step.email}", color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(
-            if (step.poolExists) "Enter the passphrase you chose when you made this pool."
-            else "This account has no UniDrive pool yet, so we'll start one. Choose a passphrase: it opens your pool on a new phone or computer. " +
+            if (opening) "Enter the passphrase you chose when you made this pool. If the account has several pools, the passphrase picks which one opens."
+            else (if (step.poolExists) "This will start another pool on this account, with its own key. Choose a passphrase that is different from your other pools'. " else "This account has no UniDrive pool yet, so we'll start one. ") + "Choose a passphrase: it opens your pool on a new phone or computer. " +
                 "Nobody can reset it for you, so write it down somewhere safe. Use at least 14 characters; four or five unrelated words work well.",
         )
         OutlinedTextField(pass, { pass = it; problem = null }, Modifier.fillMaxWidth(), label = { Text("Passphrase") }, singleLine = true,
             visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-        if (!step.poolExists) {
+        if (!opening) {
             OutlinedTextField(again, { again = it; problem = null }, Modifier.fillMaxWidth(), label = { Text("Type it again") }, singleLine = true,
                 visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
         }
@@ -230,14 +232,19 @@ fun PassphraseScreen(model: AppModel, step: Stage.Passphrase) {
         Button(
             onClick = {
                 problem = when {
-                    step.poolExists -> null
+                    opening -> null
                     pass != again -> "The two passphrases don't match."
                     else -> runCatching { app.unidrive.engine.PoolCreator.checkPassphrase(pass) }.exceptionOrNull()?.message
                 }
-                if (problem == null) model.finishWithPassphrase(pass)
+                if (problem == null) model.finishWithPassphrase(pass, makeNew)
             },
             Modifier.fillMaxWidth(),
-            enabled = pass.isNotBlank() && (step.poolExists || again.isNotBlank()),
-        ) { Text(if (step.poolExists) "Open pool" else "Create pool") }
+            enabled = pass.isNotBlank() && (opening || again.isNotBlank()),
+        ) { Text(if (opening) "Open pool" else "Create pool") }
+        if (step.poolExists) {
+            androidx.compose.material3.TextButton({ makeNew = !makeNew; problem = null; model.message = null }) {
+                Text(if (makeNew) "Open an existing pool instead" else "Create another pool on this account")
+            }
+        }
     }
 }
