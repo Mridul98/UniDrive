@@ -53,6 +53,8 @@ sealed interface Stage {
     data object Setup : Stage
     /** Busy. [cancellable] is true only while waiting for the person to sign in. */
     data class Working(val text: String, val cancellable: Boolean = false) : Stage
+    /** Signed in to Google; now asking for the passphrase that opens (or will lock) the pool on [email]. */
+    data class Passphrase(val email: String, val poolExists: Boolean) : Stage
     data object Ready : Stage
 }
 
@@ -144,6 +146,78 @@ class AppModel(private val app: Application) {
     // ------------------------------------------------------------------ first-time setup
 
     fun cancelSetup() { cancelSignIn.set(true) }
+
+    /** The Google client shipped inside the app, if this build has one. Then no code is needed to sign in. */
+    val builtInClient: Pair<String, String>? =
+        BuildConfig.GOOGLE_CLIENT_ID.takeIf { it.isNotBlank() }?.let { it to BuildConfig.GOOGLE_CLIENT_SECRET }
+
+    /** A signed-in account waiting for its passphrase. */
+    private class Pending(val creds: GoogleCredentials, val backend: DriveBackend, val id: String, val email: String, val exists: Boolean,
+                          val clientId: String, val clientSecret: String)
+    private var pending: Pending? = null
+
+    /** Step 1 of the usual way in: sign in with Google, then see whether this account already has a pool. */
+    fun signInWithGoogle() {
+        val (clientId, clientSecret) = builtInClient ?: return
+        message = null
+        cancelSignIn.set(false)
+        scope.launch {
+            try {
+                keepAlive("Signing in to Google…") {
+                    stage = Stage.Working("Waiting for you to sign in to Google in the browser…", cancellable = true)
+                    val creds = OAuthLoopback(clientId, clientSecret, { url ->
+                        app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }, http).signIn(cancelSignIn)
+                    stage = Stage.Working("Looking for your pool…")
+                    val backend = DriveBackend.connect(creds, null, http)
+                    val (accountId, email) = backend.whoami()
+                    val exists = backend.listObjects(mapOf("ud_kind" to "manifest")).any()
+                    pending = Pending(creds, backend, accountId, email, exists, clientId, clientSecret)
+                    stage = Stage.Passphrase(email, exists)
+                }
+            } catch (e: CancelledException) {
+                message = "Sign-in was cancelled."; stage = Stage.Setup
+            } catch (e: UniDriveException) {
+                message = e.message; stage = Stage.Setup
+            } catch (e: Exception) {
+                message = "Something went wrong: ${e.message}"; stage = Stage.Setup
+            }
+        }
+    }
+
+    /** Step 2: the passphrase opens the account's pool, or (if it has none) becomes the new pool's passphrase. */
+    fun finishWithPassphrase(passphrase: String) {
+        val p = pending ?: run { stage = Stage.Setup; return }
+        message = null
+        scope.launch {
+            try {
+                keepAlive("Opening your pool…") {
+                    if (p.exists) {
+                        stage = Stage.Working("Unlocking with your passphrase…")
+                        val keyText = PoolConnector.unlockWithPassphrase(p.backend, passphrase)
+                            ?: throw InvalidInputException("That passphrase did not open this pool. Check it and try again.")
+                        val key = Codes.masterOf(keyText)
+                        open(key, p.creds, p.backend, p.id, p.email)
+                        vault.save(Saved(Codes.keyText(key), p.clientId, p.clientSecret, p.creds.refreshToken, p.id, p.email, p.backend.folderId))
+                    } else {
+                        PoolCreator.checkPassphrase(passphrase)
+                        stage = Stage.Working("Setting up your pool…")
+                        val created = PoolCreator.create(p.backend, p.id, p.email, p.creds, p.backend.folderId, passphrase, device())
+                        open(created.master, p.creds, p.backend, p.id, p.email)
+                        vault.save(Saved(created.keyText, p.clientId, p.clientSecret, p.creds.refreshToken, p.id, p.email, p.backend.folderId))
+                    }
+                    pending = null
+                }
+            } catch (e: UniDriveException) {
+                message = e.message; stage = Stage.Passphrase(p.email, p.exists)   // stay signed in; try again
+            } catch (e: Exception) {
+                message = "Something went wrong: ${e.message}"; stage = Stage.Passphrase(p.email, p.exists)
+            }
+        }
+    }
+
+    /** Leaves the passphrase step and forgets the sign-in that was waiting. */
+    fun cancelPending() { pending = null; message = null; stage = Stage.Setup }
 
     fun connect(proof: Proof) {
         message = null

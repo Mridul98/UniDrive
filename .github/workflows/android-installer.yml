@@ -66,6 +66,9 @@ jobs:
           UNIDRIVE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           UNIDRIVE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           UNIDRIVE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          # UniDrive's own Google client. Optional: without it the app asks for a pairing code or the person's own client.
+          UNIDRIVE_GOOGLE_CLIENT_ID: ${{ secrets.UNIDRIVE_GOOGLE_CLIENT_ID }}
+          UNIDRIVE_GOOGLE_CLIENT_SECRET: ${{ secrets.UNIDRIVE_GOOGLE_CLIENT_SECRET }}
         run: |
           umask 077
           echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/release.jks"
