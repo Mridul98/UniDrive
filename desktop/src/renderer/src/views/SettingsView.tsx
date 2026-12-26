@@ -2,7 +2,7 @@ import QRCode from 'qrcode'
 import { useEffect, useState, type ReactNode } from 'react'
 import { ApiError } from '../api'
 import { useStore } from '../store'
-import { Icon, Modal } from '../ui'
+import { Icon, Logo, Modal } from '../ui'
 
 interface Info {
   version: string
@@ -512,11 +512,12 @@ function ComputersList(): ReactNode {
   if (!enabled) return null
   return (
     <div className="computers">
-      <h4>Computers using your files</h4>
+      <h4>Computers and phones using your files</h4>
       {list === null && <p className="pop-note">Loading…</p>}
       {list?.length === 0 && <p className="pop-note">No computers listed yet.</p>}
       {list?.map((d) => (
         <div className="computer-row" key={d.id}>
+          <Icon name={/android|ios/i.test(d.platform) ? 'phone' : 'laptop'} size={22} />
           <div className="computer-main">
             <b>{d.name}</b> {d.this && <span className="badge">This computer</span>}
             <div className="setting-detail">
@@ -565,147 +566,164 @@ export function SettingsView(): ReactNode {
 
   return (
     <div className="view settings-view">
-      <h2>Settings</h2>
+      <div className="view-head">
+        <h2>Settings</h2>
+      </div>
 
-      <section className="card">
-        <h3>Appearance</h3>
-        <div className="setting-row">
-          <span>Theme</span>
-          <div className="seg">
-            {(['system', 'light', 'dark'] as const).map((m) => (
+      <div className="settings-grid">
+        <section className="card">
+          <h3 className="sec-label">Your key and other computers</h3>
+          <div className="setting-row">
+            <span>
+              Passphrase{' '}
+              {phrase !== null && <span className={`chip ${phrase ? 'ok' : 'warn'}`}>{phrase ? 'Set' : 'Not set'}</span>}
+              <span className="setting-detail">Opens your pool on a new computer or phone. Nobody can reset it.</span>
+            </span>
+            <button className="btn sm" onClick={() => setPairing('passphrase')}>
+              {phrase ? 'Change' : 'Set passphrase'}
+            </button>
+            {phrase && (
               <button
-                key={m}
-                className={`seg-btn${settings?.theme === m ? ' on' : ''}`}
+                className="btn sm danger"
                 onClick={async () => {
-                  setSettings(await window.ud.setTheme(m))
+                  if (!api || !window.confirm('Remove the passphrase? New computers will need a pairing code or approval instead.')) return
+                  await api.removePassphrase().catch(() => undefined)
+                  toast('Passphrase removed.')
+                  loadPhrase()
                 }}
               >
-                {m[0].toUpperCase() + m.slice(1)}
+                Remove
               </button>
-            ))}
+            )}
           </div>
-        </div>
-      </section>
+          <div className="setting-row">
+            <span>
+              Pair another computer or phone
+              <span className="setting-detail">Shows a code and QR code. Scan it with the phone app, or copy it to the other computer.</span>
+            </span>
+            <button className="btn sm" onClick={() => setPairing('show')}>
+              Show code
+            </button>
+          </div>
+          <div className="setting-row">
+            <span>
+              This is the new computer
+              <span className="setting-detail">Enter a pairing code from a computer that already uses UniDrive.</span>
+            </span>
+            <button className="btn sm" onClick={() => setPairing('enter')}>
+              Pair this computer
+            </button>
+          </div>
+          <ComputersList />
+          {pairing === 'show' && <ShowCodeModal onClose={() => setPairing(null)} />}
+          {pairing === 'enter' && <PairModal onClose={() => setPairing(null)} />}
+          {pairing === 'passphrase' && (
+            <PassphraseModal onClose={() => setPairing(null)} onSaved={loadPhrase} />
+          )}
+        </section>
 
-      <section className="card">
-        <h3>Window</h3>
-        <label className="setting-row">
-          <span>Minimize to tray on close</span>
-          <input
-            type="checkbox"
-            checked={settings?.minimizeToTray ?? false}
-            onChange={async (e) => {
-              setSettings(await window.ud.setSettings({ minimizeToTray: e.target.checked }))
-            }}
-          />
-        </label>
-      </section>
+        <div className="settings-col">
+          <section className="card">
+            <h3 className="sec-label">Appearance</h3>
+            <div className="setting-row">
+              <span>
+                Theme
+                <span className="setting-detail">Follows your system unless you pick one.</span>
+              </span>
+              <div className="seg" role="radiogroup" aria-label="Theme">
+                {(['system', 'light', 'dark'] as const).map((m) => (
+                  <button
+                    key={m}
+                    role="radio"
+                    aria-checked={settings?.theme === m}
+                    className={`seg-btn${settings?.theme === m ? ' on' : ''}`}
+                    onClick={async () => {
+                      setSettings(await window.ud.setTheme(m))
+                    }}
+                  >
+                    {m[0].toUpperCase() + m.slice(1)}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <label className="setting-row">
+              <span>
+                Minimize to tray on close
+                <span className="setting-detail">UniDrive keeps syncing in the background.</span>
+              </span>
+              <input
+                type="checkbox"
+                role="switch"
+                className="switch"
+                checked={settings?.minimizeToTray ?? false}
+                onChange={async (e) => {
+                  setSettings(await window.ud.setSettings({ minimizeToTray: e.target.checked }))
+                }}
+              />
+            </label>
+          </section>
 
-      <section className="card">
-        <h3>Your other computers</h3>
-        <div className="setting-row">
-          <span>
-            Passphrase to open your files on a new computer{' '}
-            {phrase !== null && <span className="badge">{phrase ? 'Set' : 'Not set'}</span>}
-          </span>
-          <button className="btn" onClick={() => setPairing('passphrase')}>
-            {phrase ? 'Change passphrase' : 'Set passphrase'}
-          </button>
-          {phrase && (
+          <section className="card">
+            <h3 className="sec-label">Engine and data</h3>
+            <div className="setting-row">
+              <span>
+                Engine{' '}
+                <span className={`chip ${backend.state === 'ready' ? 'ok' : backend.state === 'crashed' ? 'bad' : 'warn'}`}>
+                  ● {stateText}
+                </span>
+                <span className="setting-detail">The local service that encrypts and moves your files.</span>
+                {backend.detail && <span className="setting-detail">{backend.detail}</span>}
+              </span>
+              <button
+                className="btn sm"
+                disabled={restarting || backend.state === 'starting'}
+                onClick={async () => {
+                  setRestarting(true)
+                  try {
+                    await restartBackend()
+                    toast('Engine restart requested')
+                  } finally {
+                    setRestarting(false)
+                  }
+                }}
+              >
+                Restart
+              </button>
+            </div>
+            <div className="setting-row">
+              <span>
+                Data folder
+                <span className="setting-detail">Local cache, keys and settings. No file contents.</span>
+              </span>
+              <button className="btn sm" onClick={() => void window.ud.openDataFolder()}>
+                Open folder
+              </button>
+            </div>
+          </section>
+
+          <section className="card about-card">
+            <Logo size={48} />
+            <div className="about-main">
+              <b>UniDrive {info?.version ?? 'dev'}</b>
+              <span className="setting-detail">
+                Many Google Drive accounts. One drive. · Electron {info?.electron} · Chromium {info?.chrome}
+              </span>
+            </div>
             <button
-              className="btn"
-              onClick={async () => {
-                if (!api || !window.confirm('Remove the passphrase? New computers will need a pairing code or approval instead.')) return
-                await api.removePassphrase().catch(() => undefined)
-                toast('Passphrase removed.')
-                loadPhrase()
+              className="btn sm"
+              disabled={checking}
+              onClick={() => {
+                setChecking(true)
+                void checkUpdate()
+                  .then((m) => toast(m))
+                  .finally(() => setChecking(false))
               }}
             >
-              Remove
+              {checking ? 'Checking…' : 'Check for updates'}
             </button>
-          )}
+          </section>
         </div>
-        <div className="setting-row">
-          <span>Use the same files on another computer</span>
-          <button className="btn" onClick={() => setPairing('show')}>
-            <Icon name="users" size={14} /> Pair another computer
-          </button>
-        </div>
-        <div className="setting-row">
-          <span>This is the new computer: enter a pairing code</span>
-          <button className="btn" onClick={() => setPairing('enter')}>
-            Pair this computer
-          </button>
-        </div>
-        <ComputersList />
-        {pairing === 'show' && <ShowCodeModal onClose={() => setPairing(null)} />}
-        {pairing === 'enter' && <PairModal onClose={() => setPairing(null)} />}
-        {pairing === 'passphrase' && (
-          <PassphraseModal onClose={() => setPairing(null)} onSaved={loadPhrase} />
-        )}
-      </section>
-
-      <section className="card">
-        <h3>Data</h3>
-        <div className="setting-row">
-          <span>Catalog, keys and settings folder</span>
-          <button className="btn" onClick={() => void window.ud.openDataFolder()}>
-            <Icon name="folder" size={14} /> Open folder
-          </button>
-        </div>
-      </section>
-
-      <section className="card">
-        <h3>Engine</h3>
-        <div className="setting-row">
-          <span>
-            Status: <b className={backend.state === 'ready' ? 'ok-text' : backend.state === 'crashed' ? 'bad-text' : ''}>{stateText}</b>
-            {backend.detail && <span className="setting-detail">{backend.detail}</span>}
-          </span>
-          <button
-            className="btn"
-            disabled={restarting || backend.state === 'starting'}
-            onClick={async () => {
-              setRestarting(true)
-              try {
-                await restartBackend()
-                toast('Engine restart requested')
-              } finally {
-                setRestarting(false)
-              }
-            }}
-          >
-            <Icon name="refresh" size={14} /> Restart engine
-          </button>
-        </div>
-      </section>
-
-      <section className="card">
-        <h3>About</h3>
-        <div className="about-grid">
-          <span>UniDrive</span>
-          <b>{info?.version ?? 'dev'}</b>
-          <span>Electron</span>
-          <b>{info?.electron}</b>
-          <span>Chromium</span>
-          <b>{info?.chrome}</b>
-        </div>
-        <div className="about-update">
-          <button
-            className="btn"
-            disabled={checking}
-            onClick={() => {
-              setChecking(true)
-              void checkUpdate()
-                .then((m) => toast(m))
-                .finally(() => setChecking(false))
-            }}
-          >
-            {checking ? 'Checking…' : 'Check for updates'}
-          </button>
-        </div>
-        <p className="pop-note">Many Google Drive accounts. One drive.</p>
-      </section>
+      </div>
     </div>
   )
 }

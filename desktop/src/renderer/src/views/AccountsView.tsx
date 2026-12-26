@@ -3,7 +3,8 @@ import { pollJob } from '../api'
 import { useStore } from '../store'
 import type { AccountsResult, ConnectResult, DisconnectResult, DriveInfo } from '../types'
 import { fmtBytes } from '../util'
-import { EmptyState, Icon, Meter, MeterLegend, Modal, Spinner, StatusChip } from '../ui'
+import { EmptyState, Icon, Meter, Modal, Spinner, StatusChip } from '../ui'
+import { AcctDot, Mark, acctColor } from '../brand'
 import { GoogleSetup } from './GoogleSetup'
 
 export function AccountsView(): ReactNode {
@@ -84,13 +85,13 @@ export function AccountsView(): ReactNode {
         <div>
           <h2>Accounts</h2>
           <p className="sub">
-            Google accounts contributing storage to the pool. Disconnecting never moves or
+            Google accounts that lend their storage to your pool. Disconnecting never moves or
             deletes files.
           </p>
         </div>
         <div className="view-head-actions">
-          <button className="btn" onClick={() => void reload()} title="Refresh">
-            <Icon name="refresh" size={14} />
+          <button className="icon-btn" onClick={() => void reload()} title="Refresh" aria-label="Refresh">
+            <Icon name="refresh" size={20} />
           </button>
           <button
             className="btn primary"
@@ -157,8 +158,26 @@ export function AccountsView(): ReactNode {
         />
       )}
 
+      {data && data.accounts.length > 0 && (
+        <div className="meter-legend acct-legend">
+          <span>
+            <i className="lg lg-mine" /> UniDrive
+          </span>
+          <span>
+            <i className="lg lg-other" /> Other Google files
+          </span>
+          <span>
+            <i className="lg lg-reserve" /> Kept free for Gmail and Photos
+          </span>
+          <span>
+            <i className="lg lg-free" /> Free
+          </span>
+        </div>
+      )}
+
       {data && data.accounts.length === 0 && data.client_configured && (
         <EmptyState
+          mark
           icon="users"
           title="No accounts connected"
           hint={<>Press <b>Connect Google account</b> to add storage to the pool.</>}
@@ -166,54 +185,48 @@ export function AccountsView(): ReactNode {
       )}
 
       <div className="acct-list">
-        {data?.accounts.map((a) => (
+        {data?.accounts.map((a, i) => (
           <div className="card acct-row" key={a.id}>
-            <div className="acct-main">
-              <div className="acct-head">
+            <div className="acct-head">
+              <AcctDot index={i} size={14} />
+              <div className="acct-title">
                 <span className="acct-label" title={a.label}>
                   {a.label}
                 </span>
-                <span className={`chip kind ${a.kind}`}>{a.kind === 'gdrive' ? 'Google' : 'Simulated'}</span>
-                <StatusChip status={a.status} enabled={a.enabled} message={a.message} />
-                {a.can_manage === false && <span className="chip">managed by {a.owner}</span>}
-              </div>
-              <Meter used={a.used ?? 0} total={a.total} overlay={a.unidrive_bytes} free={a.free} />
-              <MeterLegend
-                mine={fmtBytes(a.unidrive_bytes)}
-                other={fmtBytes(Math.max(0, (a.used ?? 0) - a.unidrive_bytes))}
-                free={a.total === null ? null : fmtBytes(a.free ?? 0)}
-                reserved={
-                  a.total === null || a.free === null
-                    ? null
-                    : fmtBytes(Math.max(0, a.total - (a.used ?? 0) - a.free))
-                }
-              />
-              <div className="acct-meta">
-                <span>
-                  {a.total === null
-                    ? 'Unlimited'
-                    : `Google account: ${fmtBytes(a.used ?? 0)} of ${fmtBytes(a.total)} used`}
+                <span className="acct-sub">
+                  Account {i + 1} · {a.kind === 'gdrive' ? 'Google' : 'Simulated'}
+                  {a.can_manage === false && ` · managed by ${a.owner}`}
                 </span>
-                <span>
-                  {a.files} file{a.files === 1 ? '' : 's'}
-                </span>
-                {a.only_here > 0 && (
-                  <span className="warn-text" title="Files with no complete copy on another account">
-                    ⚠ {a.only_here} only here
-                  </span>
-                )}
               </div>
+              <StatusChip status={a.status} enabled={a.enabled} message={a.message} />
+            </div>
+            <Meter used={a.used ?? 0} total={a.total} overlay={a.unidrive_bytes} free={a.free} height={10} color={acctColor(i)} />
+            <div className="acct-meta">
+              <span>
+                {a.total === null
+                  ? 'Unlimited'
+                  : `Google: ${fmtBytes(a.used ?? 0)} of ${fmtBytes(a.total)} used`}
+              </span>
+              <span>{fmtBytes(a.unidrive_bytes)} by UniDrive</span>
+              <span>
+                {a.files} file{a.files === 1 ? '' : 's'}
+              </span>
+              {a.only_here > 0 && (
+                <span className="warn-text" title="Files with no complete copy on another account">
+                  ⚠ {a.only_here} only here
+                </span>
+              )}
             </div>
             <div className="acct-actions">
               {a.status === 'auth_expired' && a.can_manage !== false && (
-                <button className="btn" disabled={connecting} onClick={() => void connect(a.id)}>
+                <button className="btn primary sm" disabled={connecting} onClick={() => void connect(a.id)}>
                   Reconnect
                 </button>
               )}
               {a.can_manage !== false && (
                 <>
                   <button
-                    className="btn"
+                    className="btn sm"
                     onClick={async () => {
                       if (!api) return
                       try {
@@ -227,7 +240,7 @@ export function AccountsView(): ReactNode {
                   >
                     {a.enabled ? 'Pause' : 'Resume'}
                   </button>
-                  <button className="btn danger" onClick={() => setDisconnecting(a)}>
+                  <button className="btn danger sm" onClick={() => setDisconnecting(a)}>
                     Disconnect
                   </button>
                 </>
@@ -235,6 +248,13 @@ export function AccountsView(): ReactNode {
             </div>
           </div>
         ))}
+        {data && data.accounts.length > 0 && data.client_configured && (
+          <button className="acct-add" disabled={connecting} onClick={() => void connect()}>
+            <Mark size={54} colors={['var(--ring)', 'var(--ring)', 'var(--ring)']} dot={null} />
+            <b>Add another account</b>
+            <span>Every account adds its free Google storage to the pool.</span>
+          </button>
+        )}
       </div>
 
       {disconnecting && api && (

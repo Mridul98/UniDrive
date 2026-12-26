@@ -7,6 +7,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,7 +56,8 @@ private fun CopyValue(label: String, value: String) {
     val context = LocalContext.current
     var done by rememberSaveable(value) { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(start = 12.dp, top = 4.dp, bottom = 4.dp, end = 4.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp)).padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -65,7 +67,10 @@ private fun CopyValue(label: String, value: String) {
         TextButton(onClick = {
             (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(label, value))
             done = true
-        }) { Text(if (done) "Copied" else "Copy") }
+        }) {
+            Ic(if (done) app.unidrive.R.drawable.ic_check else app.unidrive.R.drawable.ic_copy, size = 16.dp, tint = MaterialTheme.colorScheme.primary)
+            HSpace(6.dp); Text(if (done) "Copied" else "Copy")
+        }
     }
 }
 
@@ -128,7 +133,7 @@ fun GoogleSetupGuide(onClose: () -> Unit, onClient: (GoogleClient) -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Set up Google sign-in", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            TextButton(onClick = onClose) { Text("Close") }
+            androidx.compose.material3.IconButton(onClick = onClose) { Ic(app.unidrive.R.drawable.ic_close, description = "Close") }
         }
         Row(Modifier.semantics { contentDescription = "Step ${step + 1} of ${titles.size}" }, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             titles.indices.forEach { i ->
@@ -136,7 +141,7 @@ fun GoogleSetupGuide(onClose: () -> Unit, onClient: (GoogleClient) -> Unit) {
             }
         }
         Text("Step ${step + 1} of ${titles.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(titles[step], style = MaterialTheme.typography.titleMedium)
+        Text(titles[step], style = MaterialTheme.typography.headlineSmall)
 
         when (step) {
             0 -> {
@@ -184,7 +189,7 @@ fun GoogleSetupGuide(onClose: () -> Unit, onClient: (GoogleClient) -> Unit) {
                 Button(onClick = { picker.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) }, Modifier.fillMaxWidth()) {
                     Text("Choose client_secret….json")
                 }
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                error?.let { Note(it, Tone.Bad, app.unidrive.R.drawable.ic_warn) }
                 Hint("Later, to stop sign-ins expiring every 7 days, open Audience in Google Auth Platform and tap Publish app.")
             }
         }

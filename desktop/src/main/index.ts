@@ -55,7 +55,7 @@ function createWindow(): void {
     minHeight: 620,
     show: false,
     icon: icon || undefined,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0b0b0b' : '#f9f9f9',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0b0f19' : '#f6f7fb',
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,

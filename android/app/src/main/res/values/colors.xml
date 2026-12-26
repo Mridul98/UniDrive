@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- The launcher icon's backdrop: the pale tone at the edge of the logo art. -->
-    <color name="ic_launcher_background">#F3F5F8</color>
-    <!-- The splash screen's backdrop: same pale tone as the logo art, so the logo sits on it seamlessly. -->
-    <color name="splash_background">#F3F5F8</color>
+    <!-- Ink: the app icon tile and the splash screen, so the mark's colours glow on it. -->
+    <color name="ic_launcher_background">#0E1525</color>
+    <color name="splash_background">#0E1525</color>
 </resources>

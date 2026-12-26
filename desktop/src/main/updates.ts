@@ -1,6 +1,6 @@
 import { app } from 'electron'
 
-const REPO = 'Mridul98/unified_storage_system'
+const REPO = 'Mridul98/UniDrive'
 const RELEASES_PREFIX = `https://github.com/${REPO}/releases/`
 
 export interface UpdateInfo {

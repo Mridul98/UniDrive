@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { StoreProvider, useStore, type ViewId } from './store'
-import { Icon, Logo, Meter, Modal, Spinner } from './ui'
+import { Icon, Logo, Modal, PartsMeter, Spinner } from './ui'
+import { Mark, acctColor } from './brand'
 import { FilesView } from './views/FilesView'
 import { StorageView } from './views/StorageView'
 import { AccountsView } from './views/AccountsView'
@@ -9,9 +10,9 @@ import { ShowCodeModal } from './views/SettingsView'
 import { fmtBytes } from './util'
 
 const NAV: { id: ViewId; label: string; icon: string }[] = [
-  { id: 'files', label: 'Files', icon: 'files' },
-  { id: 'storage', label: 'Storage', icon: 'chart' },
-  { id: 'accounts', label: 'Accounts', icon: 'users' },
+  { id: 'files', label: 'Files', icon: 'folderNav' },
+  { id: 'storage', label: 'Storage', icon: 'pie' },
+  { id: 'accounts', label: 'Accounts', icon: 'people' },
   { id: 'settings', label: 'Settings', icon: 'gear' }
 ]
 
@@ -20,7 +21,7 @@ function Sidebar(): ReactNode {
   return (
     <aside className="sidebar">
       <div className="side-brand">
-        <Logo size={24} />
+        <Logo size={32} />
         <span>UniDrive</span>
       </div>
       <nav className="side-nav">
@@ -28,23 +29,41 @@ function Sidebar(): ReactNode {
           <button
             key={n.id}
             className={`side-item${view === n.id ? ' on' : ''}`}
+            aria-current={view === n.id ? 'page' : undefined}
             onClick={() => go(n.id)}
           >
-            <Icon name={n.icon} size={17} />
+            <Icon name={n.icon} size={20} />
             {n.label}
           </button>
         ))}
       </nav>
       <div className="side-foot">
         {usage && (
-          <div className="side-pool" title={`${fmtBytes(usage.pool.free)} free of ${usage.pool.total === null ? '∞' : fmtBytes(usage.pool.total)}`}>
-            <div className="side-pool-text">
-              {usage.pool.total === null ? 'Unlimited pool' : `${fmtBytes(usage.pool.free)} free`}
+          <div className="side-pool">
+            <div className="side-pool-head">
+              <b>Pool</b>
+              <span>
+                {usage.pool.total === null
+                  ? 'Unlimited'
+                  : `${fmtBytes(usage.stored_bytes)} of ${fmtBytes(usage.pool.total)}`}
+              </span>
             </div>
-            {usage.pool.total !== null && <Meter used={usage.pool.used} total={usage.pool.total} height={4} />}
+            {usage.pool.total !== null && usage.pool.total > 0 && (
+              <PartsMeter
+                parts={usage.drives.map((d, i) => [d.unidrive_bytes || 0, acctColor(i)])}
+                total={usage.pool.total}
+                height={8}
+                label={`UniDrive uses ${fmtBytes(usage.stored_bytes)} of ${fmtBytes(usage.pool.total)}`}
+              />
+            )}
+            <div className="side-pool-text">
+              <span className={`engine-dot ${backend.state}`} title={`Engine: ${backend.state}`} />
+              {usage.drives.length} account{usage.drives.length === 1 ? '' : 's'}
+              {usage.pool.total !== null && ` · ${fmtBytes(usage.pool.free)} free`}
+            </div>
           </div>
         )}
-        <div className={`engine-dot ${backend.state}`} title={`Engine: ${backend.state}`} />
+        {!usage && <div className={`engine-dot ${backend.state}`} title={`Engine: ${backend.state}`} />}
       </div>
     </aside>
   )
@@ -98,6 +117,16 @@ function UploadQueue(): ReactNode {
   return (
     <div className="upload-queue" role="region" aria-label="Transfers">
       <div className="uq-head">
+        <Mark
+          size={26}
+          motion={
+            finished === uploads.length
+              ? undefined
+              : uploads.some((u) => !u.done && !u.error && u.kind === 'download')
+                ? 'gather'
+                : 'split'
+          }
+        />
         <b>
           Transfers ({finished}/{uploads.length})
         </b>
@@ -112,7 +141,7 @@ function UploadQueue(): ReactNode {
       </div>
       <div className="uq-list">
       {uploads.map((u) => (
-        <div className={`uq-item${u.error ? ' err' : ''}`} key={u.id}>
+        <div className={`uq-item${u.error ? ' err' : u.done ? ' done' : ''}`} key={u.id}>
           <span className="uq-name" title={u.name}>
             {u.name}
           </span>
@@ -137,8 +166,8 @@ function UploadQueue(): ReactNode {
                 ? 'Waiting…'
                 : u.done
                 ? u.kind === 'download'
-                  ? 'Saved'
-                  : 'Done'
+                  ? '✓ Saved'
+                  : '✓ Done'
                 : u.kind === 'download'
                   ? u.stored !== undefined && u.storedTotal
                     ? `Downloading from your drives · ${fmtBytes(u.stored)} / ${fmtBytes(u.storedTotal)}`
@@ -198,8 +227,8 @@ function PairingRequests(): ReactNode {
 
   return (
     <>
-      <div className="job-banner">
-        <Icon name="users" size={16} />
+      <div className="job-banner warn">
+        <Icon name="laptop" size={18} />
         <span className="job-text">“{req.name}” wants to join your UniDrive.</span>
         <button className="btn primary" onClick={() => setOpen(true)}>
           Review
@@ -341,8 +370,8 @@ function BackupNudge(): ReactNode {
   if (!needed) return null
   return (
     <>
-      <div className="job-banner">
-        <Icon name="warning" size={16} />
+      <div className="job-banner warn">
+        <Icon name="key" size={18} />
         <span className="job-text">
           Set a passphrase, or save your recovery code. If you lose every computer, one of them
           is the only way to open your files.
@@ -371,7 +400,11 @@ function Splash(): ReactNode {
   const { backend, restartBackend } = useStore()
   return (
     <div className="splash">
-      <Logo size={56} />
+      {backend.state === 'crashed' ? (
+        <Mark size={96} colors={['var(--ring)', 'var(--ring)', 'var(--ring)']} dot="var(--danger)" />
+      ) : (
+        <Mark size={120} motion="seal" label="UniDrive" />
+      )}
       {backend.state === 'crashed' ? (
         <>
           <h2>The engine stopped</h2>
@@ -382,8 +415,11 @@ function Splash(): ReactNode {
         </>
       ) : (
         <>
-          <Spinner />
-          <h2>Starting the UniDrive engine…</h2>
+          <h2>UniDrive</h2>
+          <p className="tagline">Many drives. One key. Only yours.</p>
+          <div className="side-pool-text">
+            <Spinner /> Starting the engine…
+          </div>
           {backend.detail && <p className="splash-detail">{backend.detail}</p>}
         </>
       )}

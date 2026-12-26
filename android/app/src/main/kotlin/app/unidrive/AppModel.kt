@@ -1,9 +1,13 @@
 package app.unidrive
 
+import app.unidrive.ui.ThemeMode
+
+import android.app.Activity
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
+import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -38,6 +42,7 @@ import app.unidrive.engine.UniDriveException
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
@@ -103,6 +108,18 @@ class AppModel(private val app: Application) {
     val transfers = mutableStateListOf<Transfer>()
     private var nextTransfer = 1
 
+    // ------------------------------------------------------------------ look
+
+    private val uiPrefs = app.getSharedPreferences("ui", android.content.Context.MODE_PRIVATE)
+    /** System, light or dark, chosen in Settings and kept on this phone. */
+    var theme by mutableStateOf(runCatching { ThemeMode.valueOf(uiPrefs.getString("theme", null) ?: "System") }.getOrDefault(ThemeMode.System))
+        private set
+    fun chooseTheme(mode: ThemeMode) { theme = mode; uiPrefs.edit().putString("theme", mode.name).apply() }
+    val version: String get() = BuildConfig.VERSION_NAME
+
+    /** Where an account sits in the pool's list, which decides its colour on every screen. */
+    fun accountIndex(label: String): Int = pool?.accounts?.indexOfFirst { it.label == label } ?: -1
+
     // ------------------------------------------------------------------ keeping the process alive
 
     /** Android cuts a background app's network, so any work that outlives the screen needs this. */
@@ -147,6 +164,39 @@ class AppModel(private val app: Application) {
 
     fun cancelSetup() { cancelSignIn.set(true) }
 
+    // ------------------------------------------------------------------ the Google sign-in page
+
+    /** The screen the sign-in tab opens on top of. Weak, so it never keeps a closed screen alive. */
+    var activity = WeakReference<Activity>(null)
+
+    /** Sends the person to Google, waits for the answer, then brings them back to UniDrive. */
+    private fun signInWithBrowser(clientId: String, clientSecret: String): GoogleCredentials {
+        val creds = OAuthLoopback(clientId, clientSecret, ::openSignInPage, http)
+        try {
+            return creds.signIn(cancelSignIn)
+        } finally {
+            returnToApp()   // also after "Deny" or an error, where the message is in the app
+        }
+    }
+
+    private fun openSignInPage(url: String) {
+        val screen = activity.get()
+        if (screen == null) {
+            app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } else {
+            // A browser without tab support simply opens the page as before.
+            screen.runOnUiThread { CustomTabsIntent.Builder().build().launchUrl(screen, Uri.parse(url)) }
+        }
+    }
+
+    /** CLEAR_TOP closes the sign-in tab, which sits above the main screen in UniDrive's own task. */
+    private fun returnToApp() {
+        app.startActivity(
+            Intent(app, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        )
+    }
+
     /** The Google client shipped inside the app, if this build has one. Then no code is needed to sign in. */
     val builtInClient: Pair<String, String>? =
         BuildConfig.GOOGLE_CLIENT_ID.takeIf { it.isNotBlank() }?.let { it to BuildConfig.GOOGLE_CLIENT_SECRET }
@@ -165,9 +215,7 @@ class AppModel(private val app: Application) {
             try {
                 keepAlive("Signing in to Google…") {
                     stage = Stage.Working("Waiting for you to sign in to Google in the browser…", cancellable = true)
-                    val creds = OAuthLoopback(clientId, clientSecret, { url ->
-                        app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    }, http).signIn(cancelSignIn)
+                    val creds = signInWithBrowser(clientId, clientSecret)
                     stage = Stage.Working("Looking for your pool…")
                     val backend = DriveBackend.connect(creds, null, http)
                     val (accountId, email) = backend.whoami()
@@ -277,9 +325,7 @@ class AppModel(private val app: Application) {
             }
         }
         stage = Stage.Working("Waiting for you to sign in to Google in the browser…", cancellable = true)
-        val creds = OAuthLoopback(clientId, clientSecret, { url ->
-            app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }, http).signIn(cancelSignIn)
+        val creds = signInWithBrowser(clientId, clientSecret)
         stage = Stage.Working("Opening your pool…")
         val backend = DriveBackend.connect(creds, null, http)
         val (accountId, email) = backend.whoami()
@@ -320,9 +366,7 @@ class AppModel(private val app: Application) {
         if (clientId.isBlank() || clientSecret.isBlank()) throw InvalidInputException("Enter the Google client ID and secret.")
         PoolCreator.checkPassphrase(passphrase)   // before opening Google, so a typo costs nothing
         stage = Stage.Working("Waiting for you to sign in to Google in the browser…", cancellable = true)
-        val creds = OAuthLoopback(clientId, clientSecret, { url ->
-            app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }, http).signIn(cancelSignIn)
+        val creds = signInWithBrowser(clientId, clientSecret)
         stage = Stage.Working("Setting up your pool…")
         val backend = DriveBackend.connect(creds, null, http)
         val (accountId, email) = backend.whoami()
@@ -676,9 +720,7 @@ class AppModel(private val app: Application) {
         scope.launch {
             try {
                 keepAlive("Adding a Google account…") {
-                    val creds = OAuthLoopback(saved.clientId, saved.clientSecret, { url ->
-                        app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    }, http).signIn(cancelSignIn)
+                    val creds = signInWithBrowser(saved.clientId, saved.clientSecret)
                     accountWork = "Setting up the new account…"
                     val backend = DriveBackend.connect(creds, null, http)
                     val (id, email) = backend.whoami()
