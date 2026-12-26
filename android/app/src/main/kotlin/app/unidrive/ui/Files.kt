@@ -5,42 +5,43 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import app.unidrive.R
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,12 +50,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import app.unidrive.AppModel
+import app.unidrive.R
 import app.unidrive.Transfer
 import app.unidrive.TransferState
 import app.unidrive.engine.Entry
@@ -65,7 +71,6 @@ fun FilesScreen(model: AppModel) {
     val tree = model.tree ?: return
     var path by remember { mutableStateOf(listOf<String>()) }
     var query by remember { mutableStateOf("") }
-    var searchOpen by remember { mutableStateOf(false) }
     var fabMenu by remember { mutableStateOf(false) }
     var picked by remember { mutableStateOf<Entry?>(null) }
     var pendingSave by remember { mutableStateOf<Entry?>(null) }
@@ -81,7 +86,6 @@ fun FilesScreen(model: AppModel) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
         if (uris.isNotEmpty()) model.upload(uris, "/" + path.joinToString("/"))
     }
-
     val saver = rememberLauncherForActivityResult(SaveAs) { uri: Uri? ->
         val e = pendingSave
         pendingSave = null
@@ -98,212 +102,337 @@ fun FilesScreen(model: AppModel) {
     }
     val chosen = entries.filter { it.path in selected }
 
-    // The search box, buttons and breadcrumbs scroll with the list, so a phone held sideways
-    // (or set to large text) still has room to show the files.
     Box(Modifier.fillMaxSize()) {
-    PullToRefreshBox(isRefreshing = model.refreshing, onRefresh = model::refresh, modifier = Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize()) {
-            item {
-                Column {
-        if (chosen.isNotEmpty()) {
-            Row(Modifier.fillMaxWidth().padding(12.dp, 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("${chosen.size} selected", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                OutlinedButton({ bulkMoving = true }) { Text("Move") }
-                OutlinedButton({ bulkDeleting = true }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
-                TextButton({ selected = emptySet() }) { Text("Cancel") }
-            }
-        } else Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) {
-                if (searching) Text("${entries.size} result${if (entries.size == 1) "" else "s"}", Modifier.padding(16.dp, 12.dp), style = MaterialTheme.typography.labelMedium)
-                else Breadcrumbs(path) { path = path.take(it) }
-            }
-            IconButton({ searchOpen = !searchOpen; if (!searchOpen) query = "" }) { Ic(R.drawable.ic_search, description = if (searchOpen) "Close search" else "Search", tint = if (searchOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) }
-        }
-        // Search stays out of the way until asked for.
-        if (searchOpen || searching) {
-            val focus = remember { androidx.compose.ui.focus.FocusRequester() }
-            androidx.compose.runtime.LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-            OutlinedTextField(
-                query, { query = it }, Modifier.fillMaxWidth().padding(12.dp, 0.dp, 12.dp, 8.dp).focusRequester(focus), singleLine = true,
-                shape = RoundedCornerShape(10.dp),
-                placeholder = { Text("Search files and folders") },
-                trailingIcon = { if (searching) TextButton({ query = "" }) { Text("Clear") } },
-            )
-        }
-        HorizontalDivider()
-                }
-            }
-            if (entries.isEmpty()) {
+        PullToRefreshBox(isRefreshing = model.refreshing, onRefresh = model::refresh, modifier = Modifier.fillMaxSize()) {
+            // The title, search box and breadcrumbs scroll with the list, so a phone held sideways
+            // (or set to large text) still has room to show the files.
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
                 item {
-            Column(Modifier.fillMaxWidth().padding(32.dp, 48.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-                Ic(if (searching) R.drawable.ic_search else R.drawable.ic_folder, size = 48.dp, tint = MaterialTheme.colorScheme.outline)
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    when {
-                        searching -> "Nothing matches “$query”."
-                        tree.fileCount == 0 -> "No files in this pool yet."
-                        else -> "This folder is empty."
-                    },
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                if (!searching) Text(
-                    "Tap + to add files, or share them to UniDrive from another app.",
-                    Modifier.padding(top = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                )
-            }
+                    Column {
+                        if (chosen.isNotEmpty()) SelectionBar(chosen.size, { selected = emptySet() }, { bulkMoving = true }, { bulkDeleting = true })
+                        else ScreenTitle(if (path.isEmpty()) "My drive" else path.last()) { RefreshAction(model) }
+                        SearchBox(query) { query = it }
+                        if (!searching && path.isNotEmpty() && chosen.isEmpty()) Breadcrumbs(path) { path = path.take(it) }
+                        if (searching) Text(
+                            "${entries.size} result${if (entries.size == 1) "" else "s"} across all accounts",
+                            Modifier.padding(20.dp, 4.dp, 20.dp, 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
-            } else {
-                items(entries, key = { it.path }) { e ->
+                if (entries.isEmpty()) item { EmptyFolder(searching, query, tree.fileCount == 0) }
+                else items(entries, key = { it.path }) { e ->
                     EntryRow(
-                        e, showPath = searching, selecting = selected.isNotEmpty(), isSelected = e.path in selected,
+                        model, e, showPath = searching, selecting = selected.isNotEmpty(), isSelected = e.path in selected,
                         onRename = { renaming = e }, onMove = { moving = e }, onDelete = { deleting = e },
                         onLongClick = { selected = selected + e.path },
                     ) {
                         if (selected.isNotEmpty()) selected = if (e.path in selected) selected - e.path else selected + e.path
                         else if (e.isDir) { query = ""; path = e.path.split('/').filter { it.isNotEmpty() } } else picked = e
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                 }
             }
         }
-    }
-    // One round button; the choices behind it appear only when it is tapped.
-    if (selected.isEmpty()) Box(Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
-        androidx.compose.material3.FloatingActionButton({ fabMenu = true }, shape = RoundedCornerShape(14.dp), containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary) {
-            Ic(R.drawable.ic_add, description = "Add files or a folder", tint = MaterialTheme.colorScheme.onPrimary)
+        // One button; the choices behind it appear only when it is tapped.
+        if (selected.isEmpty()) Box(Modifier.align(Alignment.BottomEnd).padding(20.dp)) {
+            androidx.compose.material3.FloatingActionButton(
+                { fabMenu = true }, Modifier.size(60.dp), shape = RoundedCornerShape(18.dp),
+                containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,
+            ) { Ic(R.drawable.ic_add, description = "Add files or a folder", size = 26.dp) }
+            DropdownMenu(fabMenu, { fabMenu = false }, shape = RoundedCornerShape(16.dp)) {
+                DropdownMenuItem({ Text("Upload files") }, { fabMenu = false; picker.launch(arrayOf("*/*")) }, leadingIcon = { Ic(R.drawable.ic_upload, size = 20.dp) })
+                DropdownMenuItem({ Text("New folder") }, { fabMenu = false; creating = true }, leadingIcon = { Ic(R.drawable.ic_new_folder, size = 20.dp) })
+            }
         }
-        DropdownMenu(fabMenu, { fabMenu = false }) {
-            DropdownMenuItem({ Text("Upload files") }, { fabMenu = false; picker.launch(arrayOf("*/*")) }, leadingIcon = { Ic(R.drawable.ic_upload, size = 20.dp) })
-            DropdownMenuItem({ Text("New folder") }, { fabMenu = false; creating = true }, leadingIcon = { Ic(R.drawable.ic_new_folder, size = 20.dp) })
-        }
-    }
     }
 
     if (creating) NameDialog("New folder", "Folder name", "", "Create", { creating = false }) { model.newFolder(here, it); creating = false }
     renaming?.let { e -> NameDialog("Rename", "New name", e.name, "Rename", { renaming = null }) { model.rename(e, it); renaming = null } }
     moving?.let { e ->
-        FolderPicker(tree.folders().filterNot { f -> e.isDir && (f == e.path || f.startsWith(e.path + "/")) }, "Move “${e.name}” to…", { moving = null }) {
+        FolderPicker(tree.folders().filterNot { f -> e.isDir && (f == e.path || f.startsWith(e.path + "/")) }, "Move “${e.name}”", "Move here", { moving = null }) {
             model.move(e, it); moving = null
         }
     }
-    if (bulkMoving) FolderPicker(tree.folders().filterNot { f -> chosen.any { it.isDir && (f == it.path || f.startsWith(it.path + "/")) } }, "Move ${chosen.size} items to…", { bulkMoving = false }) {
+    if (bulkMoving) FolderPicker(tree.folders().filterNot { f -> chosen.any { it.isDir && (f == it.path || f.startsWith(it.path + "/")) } }, "Move ${chosen.size} items", "Move here", { bulkMoving = false }) {
         model.moveMany(chosen, it); bulkMoving = false; selected = emptySet()
     }
-    if (bulkDeleting) AlertDialog(
-        onDismissRequest = { bulkDeleting = false },
-        title = { Text("Delete ${chosen.size} items?") },
-        text = { Text("They will be deleted from your drives, with everything inside any folders. This can't be undone.") },
-        confirmButton = { TextButton({ model.deleteMany(chosen); bulkDeleting = false; selected = emptySet() }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
-        dismissButton = { TextButton({ bulkDeleting = false }) { Text("Cancel") } },
-    )
-    placing?.let { e -> PlaceDialog(model, e) { placing = null } }
+    if (bulkDeleting) ConfirmDelete(
+        "Delete ${chosen.size} items?",
+        "They will be deleted from every account in your pool, with everything inside any folders. This can't be undone.",
+        { bulkDeleting = false },
+    ) { model.deleteMany(chosen); bulkDeleting = false; selected = emptySet() }
+    placing?.let { e -> PlaceScreen(model, e) { placing = null } }
     deleting?.let { e ->
-        AlertDialog(
-            onDismissRequest = { deleting = null },
-            title = { Text("Delete ${e.name}?") },
-            text = { Text(if (e.isDir) "This folder and everything in it will be deleted from your drives. This can't be undone." else "This file will be deleted from your drives. This can't be undone.") },
-            confirmButton = { TextButton({ model.delete(e); deleting = null }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton({ deleting = null }) { Text("Cancel") } },
-        )
+        ConfirmDelete(
+            "Delete ${e.name}?",
+            (if (e.isDir) "This folder and everything in it will be deleted" else "This file will be deleted") + " from every account in your pool, including extra copies. This can't be undone.",
+            { deleting = null },
+        ) { model.delete(e); deleting = null }
     }
-
     picked?.let { e ->
-        ModalBottomSheet(onDismissRequest = { picked = null }) {
-            Column(Modifier.padding(24.dp, 0.dp, 24.dp, 32.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(e.name, style = MaterialTheme.typography.titleLarge)
-                Text("${fmtBytes(e.size)} · ${e.category ?: ""} · ${fmtDate(e.modified)}", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Button({ pendingSave = e; picked = null; saver.launch(e.name) }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Download") }
-                // Where the pieces live is only needed now and then.
-                Expandable(
-                    "Where it's stored",
-                    summary = when {
-                        e.copies.size > 1 -> "${e.copies.size} full copies"
-                        e.locations.size > 1 -> "Split across ${e.locations.size} drives"
-                        else -> "On ${e.locations.firstOrNull() ?: "one drive"}"
-                    },
-                ) {
-                    e.copies.forEachIndexed { i, labels ->
-                        Text((if (e.copies.size > 1) "Copy ${i + 1}: " else "") + labels.joinToString(", "), style = MaterialTheme.typography.bodyMedium)
-                    }
-                    Text(
-                        if (e.copies.size > 1) "Each copy is a full backup." else if (e.locations.size > 1) "This file is split across these drives. Losing one loses the file." else "There is one copy. Add another drive to keep a backup.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    OutlinedButton({ placing = e; picked = null }, Modifier.fillMaxWidth()) { Text("Choose where it's stored") }
-                }
-            }
-        }
+        FileSheet(model, e, onDismiss = { picked = null },
+            onDownload = { pendingSave = e; picked = null; saver.launch(e.name) },
+            onPlace = { placing = e; picked = null },
+            onRename = { renaming = e; picked = null },
+            onMove = { moving = e; picked = null },
+            onDelete = { deleting = e; picked = null })
+    }
+}
+
+@Composable
+private fun SearchBox(query: String, onQuery: (String) -> Unit) {
+    OutlinedTextField(
+        query, onQuery, Modifier.fillMaxWidth().padding(16.dp, 4.dp, 16.dp, 8.dp), singleLine = true,
+        shape = RoundedCornerShape(14.dp),
+        placeholder = { Text("Search files and folders") },
+        leadingIcon = { Ic(R.drawable.ic_search, size = 20.dp, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+        trailingIcon = { if (query.isNotEmpty()) IconButton({ onQuery("") }) { Ic(R.drawable.ic_close, size = 20.dp, description = "Clear search") } },
+        colors = TextFieldDefaults.colors(
+            focusedContainerColor = MaterialTheme.colorScheme.surface, unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+            focusedIndicatorColor = MaterialTheme.colorScheme.primary, unfocusedIndicatorColor = MaterialTheme.colorScheme.outlineVariant,
+        ),
+    )
+}
+
+@Composable
+private fun SelectionBar(count: Int, onClear: () -> Unit, onMove: () -> Unit, onDelete: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(8.dp, 12.dp, 8.dp, 4.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.primaryContainer).padding(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClear) { Ic(R.drawable.ic_close, description = "Clear selection") }
+        Text("$count selected", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        IconButton(onMove) { Ic(R.drawable.ic_move, description = "Move") }
+        IconButton(onDelete) { Ic(R.drawable.ic_trash, description = "Delete", tint = MaterialTheme.colorScheme.error) }
+    }
+}
+
+@Composable
+private fun EmptyFolder(searching: Boolean, query: String, poolEmpty: Boolean) {
+    Column(Modifier.fillMaxWidth().padding(32.dp, 56.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+        Mark(size = 96.dp, colors = List(3) { MaterialTheme.colorScheme.outlineVariant }, dot = null)
+        Spacer(Modifier.height(20.dp))
+        Text(
+            when {
+                searching -> "Nothing matches “$query”"
+                poolEmpty -> "Your pool is ready for files"
+                else -> "This folder is empty"
+            },
+            style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center,
+        )
+        if (!searching) Text(
+            "Tap + to add photos, videos or documents, or share them to UniDrive from another app. They're encrypted before they leave this phone.",
+            Modifier.padding(top = 6.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
 @Composable
 private fun Breadcrumbs(path: List<String>, go: (Int) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(8.dp, 0.dp), verticalAlignment = Alignment.CenterVertically) {
-        TextButton({ go(0) }) { Text("My drive") }
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        TextButton({ go(0) }) { Text("My drive", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         path.forEachIndexed { i, p ->
             Text("›", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            TextButton({ go(i + 1) }) { Text(p, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            TextButton({ go(i + 1) }) {
+                Text(p, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (i == path.lastIndex) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
+}
+
+/** Small coloured squares: which accounts hold this file. */
+@Composable
+private fun AccountDots(model: AppModel, labels: List<String>) {
+    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) { labels.take(5).forEach { AccountDot(model.accountIndex(it), 8.dp) } }
 }
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun EntryRow(e: Entry, showPath: Boolean, selecting: Boolean, isSelected: Boolean, onRename: () -> Unit, onMove: () -> Unit, onDelete: () -> Unit, onLongClick: () -> Unit, onClick: () -> Unit) {
+private fun EntryRow(model: AppModel, e: Entry, showPath: Boolean, selecting: Boolean, isSelected: Boolean, onRename: () -> Unit, onMove: () -> Unit, onDelete: () -> Unit, onLongClick: () -> Unit, onClick: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().semantics(mergeDescendants = true) { selected = isSelected }.background(if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-            .combinedClickable(onClick = onClick, onClickLabel = if (e.isDir) "Open folder" else "Show details", onLongClick = onLongClick, onLongClickLabel = "Select").padding(16.dp, 12.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 1.dp).clip(RoundedCornerShape(14.dp))
+            .semantics(mergeDescendants = true) { selected = isSelected }
+            .background(if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+            .let { if (isSelected) it.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp)) else it }
+            .combinedClickable(onClick = onClick, onClickLabel = if (e.isDir) "Open folder" else "Show details", onLongClick = onLongClick, onLongClickLabel = "Select")
+            .padding(12.dp, 9.dp, 4.dp, 9.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        val color = if (e.isDir) MaterialTheme.colorScheme.primary else LocalCategoryColors.current.let { it[e.category] ?: it.getValue("Other") }
-        Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(color.copy(alpha = 0.15f)), Alignment.Center) {
-            Ic(if (e.isDir) R.drawable.ic_folder else fileIcon(e.category), tint = color, size = 22.dp)
-        }
+        KindTile(e.isDir, e.name, e.category)
         Column(Modifier.weight(1f)) {
-            Text(e.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
-            val sub = buildString {
-                if (showPath) append(e.path.substringBeforeLast('/').ifEmpty { "/" }).append(" · ")
-                append(fmtBytes(e.size))
-                val d = fmtDate(e.modified); if (d.isNotEmpty()) append(" · ").append(d)
+            Text(e.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val sub = buildString {
+                    if (showPath) append(e.path.substringBeforeLast('/').removePrefix("/").ifEmpty { "My drive" }).append(" · ")
+                    append(fmtBytes(e.size))
+                    when {
+                        e.isDir -> {}
+                        e.copies.size > 1 -> append(" · ${e.copies.size} copies")
+                        e.locations.size > 1 -> append(" · split across ${e.locations.size}")
+                        else -> fmtDate(e.modified).takeIf { it.isNotEmpty() }?.let { append(" · ").append(it) }
+                    }
+                }
+                Text(sub, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!e.isDir) AccountDots(model, e.locations)
             }
-            Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (!e.isDir && e.locations.size > 1) {
-            Text("${e.locations.size} drives", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        if (selecting) Ic(if (isSelected) R.drawable.ic_check_on else R.drawable.ic_check_off, description = if (isSelected) "Selected" else "Not selected", tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+        if (selecting) Box(Modifier.padding(end = 10.dp)) { TickBox(isSelected) }
         else Box {
             IconButton({ menu = true }) { Ic(R.drawable.ic_more, description = "More actions for ${e.name}", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
-            DropdownMenu(menu, { menu = false }) {
-                DropdownMenuItem({ Text("Rename") }, { menu = false; onRename() })
-                DropdownMenuItem({ Text("Move to…") }, { menu = false; onMove() })
-                DropdownMenuItem({ Text("Delete", color = MaterialTheme.colorScheme.error) }, { menu = false; onDelete() })
+            DropdownMenu(menu, { menu = false }, shape = RoundedCornerShape(16.dp)) {
+                DropdownMenuItem({ Text("Rename") }, { menu = false; onRename() }, leadingIcon = { Ic(R.drawable.ic_rename, size = 20.dp) })
+                DropdownMenuItem({ Text("Move to…") }, { menu = false; onMove() }, leadingIcon = { Ic(R.drawable.ic_move, size = 20.dp) })
+                DropdownMenuItem({ Text("Delete", color = MaterialTheme.colorScheme.error) }, { menu = false; onDelete() }, leadingIcon = { Ic(R.drawable.ic_trash, size = 20.dp, tint = MaterialTheme.colorScheme.error) })
             }
         }
     }
 }
 
-private fun fileIcon(category: String?) = when (category) {
-    "Videos" -> R.drawable.ic_video
-    "Images" -> R.drawable.ic_image
-    "Audio" -> R.drawable.ic_audio
-    "Archives" -> R.drawable.ic_archive
-    "Code" -> R.drawable.ic_code
-    else -> R.drawable.ic_file
+/** A file's details: what it is, a download button, and where its pieces live. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FileSheet(model: AppModel, e: Entry, onDismiss: () -> Unit, onDownload: () -> Unit, onPlace: () -> Unit, onRename: () -> Unit, onMove: () -> Unit, onDelete: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
+        Column(Modifier.padding(16.dp, 0.dp, 16.dp, 28.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                KindTile(false, e.name, e.category, 52.dp)
+                Column(Modifier.weight(1f)) {
+                    Text(e.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(listOf(fmtBytes(e.size), e.category ?: "", fmtDate(e.modified)).filter { it.isNotEmpty() }.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Button(onDownload, Modifier.fillMaxWidth().padding(top = 10.dp)) { Ic(R.drawable.ic_download, size = 20.dp); HSpace(8.dp); Text("Download") }
+            WhereCard(model, e)
+            ListRow("Choose where it's stored", leading = { RowIcon(R.drawable.ic_pin, MaterialTheme.colorScheme.onSurface) }, onClick = onPlace) {
+                Ic(R.drawable.ic_chevron, size = 18.dp, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            ListRow("Rename", leading = { RowIcon(R.drawable.ic_rename, MaterialTheme.colorScheme.onSurface) }, onClick = onRename)
+            ListRow("Move to…", leading = { RowIcon(R.drawable.ic_move, MaterialTheme.colorScheme.onSurface) }, onClick = onMove)
+            HorizontalDivider(Modifier.padding(horizontal = 10.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            ListRow("Delete from every account", titleColor = MaterialTheme.colorScheme.error, leading = { RowIcon(R.drawable.ic_trash, MaterialTheme.colorScheme.error) }, onClick = onDelete)
+        }
+    }
+}
+
+/** The mark, coloured by the accounts that really hold this file, with a plain sentence. */
+@Composable
+private fun WhereCard(model: AppModel, e: Entry) {
+    val idx = e.locations.map { model.accountIndex(it) }
+    val grey = MaterialTheme.colorScheme.outline
+    val colors = List(3) { i -> idx.getOrNull(i)?.let { accountColor(it) } ?: grey }
+    val (title, text) = when {
+        e.copies.size > 1 -> "${e.copies.size} full copies" to "Kept whole on ${e.copies.joinToString(" and ") { it.joinToString(" + ") }}. Losing one account loses nothing."
+        e.locations.size > 1 -> "Split across ${e.locations.size} accounts" to "${e.locations.joinToString(" and ")} each hold encrypted pieces. Neither has the whole file."
+        else -> "On one account" to "Stored once, on ${e.locations.firstOrNull() ?: "one account"}. Add a second account to keep a backup copy."
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.background).padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Mark(size = 44.dp, colors = colors)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }
 
 @Composable
-fun TransfersPanel(model: AppModel, onOpen: () -> Unit) {
-    if (model.transfers.isEmpty()) return
-    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).clickable(onClick = onOpen).padding(12.dp, 8.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Transfers", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-            if (model.transfers.any { it.state != TransferState.Running && it.state != TransferState.Waiting }) TextButton(model::clearFinished) { Text("Clear finished") }
+private fun ConfirmDelete(title: String, text: String, onDismiss: () -> Unit, onDelete: () -> Unit) = AlertDialog(
+    onDismissRequest = onDismiss,
+    icon = { Ic(R.drawable.ic_trash, size = 28.dp, tint = MaterialTheme.colorScheme.error) },
+    title = { Text(title, textAlign = TextAlign.Center) },
+    text = { Text(text) },
+    confirmButton = { Button(onDelete, danger = true) { Text("Delete") } },
+    dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+)
+
+/** A full screen over everything else: for pickers that need room. */
+@Composable
+private fun FullScreen(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Box(Modifier.statusBarsPadding().navigationBarsPadding()) { content() }
         }
-        model.transfers.take(3).forEach { TransferRow(it, model) }
-        if (model.transfers.size > 3) Text("+ ${model.transfers.size - 3} more · tap to see all", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+    }
+}
+
+/** Tick the accounts that should each keep a whole copy. Two or more means a backup. */
+@Composable
+private fun PlaceScreen(model: AppModel, e: Entry, onDismiss: () -> Unit) {
+    val accounts = model.pool?.accounts ?: return
+    val whole = remember(e) { e.copies.filter { it.size == 1 }.map { it[0] }.toSet() }
+    var chosen by remember { mutableStateOf(accounts.filter { it.label in whole }.map { it.id }.toSet()) }
+    val free = model.usage?.drives.orEmpty().associateBy { it.id }
+    FullScreen(onDismiss) {
+        Column(Modifier.fillMaxSize()) {
+            ScreenTitle("Where it's stored", onBack = onDismiss)
+            Column(Modifier.weight(1f).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Text(
+                    "Tick the accounts that should keep ${e.name}. Each ticked account keeps a full encrypted copy, so the file survives if one account goes away.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                UniCard(PaddingValues(4.dp)) {
+                    accounts.forEachIndexed { i, a ->
+                        val paused = a.id in model.paused
+                        TickRow(
+                            a.id in chosen, { on -> chosen = if (on) chosen + a.id else chosen - a.id },
+                            "Account ${i + 1}",
+                            subtitle = if (paused) "Resume it to store files here" else a.label + (free[a.id]?.free?.let { " · ${fmtBytes(it)} free" } ?: ""),
+                            enabled = !paused || a.id in chosen,
+                            leading = { AccountDot(i, 12.dp) },
+                            badge = if (paused) ({ Badge("Paused", Tone.Warn) }) else null,
+                        )
+                    }
+                }
+                if (e.locations.size > 1 && e.copies.size <= 1) Note(
+                    "Right now it's split into pieces across ${e.locations.size} accounts. Ticking accounts keeps a full copy on each, which uses more space.",
+                    Tone.Info, R.drawable.ic_info,
+                )
+            }
+            Column(Modifier.padding(20.dp, 8.dp, 20.dp, 20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Button({ model.setLocations(e, accounts.map { it.id }.filter { it in chosen }); onDismiss() }, Modifier.fillMaxWidth(), enabled = chosen.isNotEmpty()) { Text("Apply") }
+                TextButton(onDismiss, Modifier.fillMaxWidth()) { Text("Cancel") }
+            }
+        }
+    }
+}
+
+/** Choose a folder, shown as a tree, for moving things or placing shared files. */
+@Composable
+fun FolderPicker(folders: List<String>, title: String, action: String, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    var target by remember { mutableStateOf(folders.firstOrNull() ?: "/") }
+    FullScreen(onDismiss) {
+        Column(Modifier.fillMaxSize()) {
+            ScreenTitle(title, onBack = onDismiss)
+            LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                items(folders.sorted()) { f ->
+                    val depth = if (f == "/") 0 else f.count { it == '/' }
+                    val on = f == target
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(vertical = 1.dp).clip(RoundedCornerShape(12.dp))
+                            .background(if (on) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                            .let { if (on) it.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp)) else it }
+                            .clickable(onClickLabel = "Choose") { target = f }.padding(start = (12 + depth * 20).dp, end = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Ic(R.drawable.ic_folder, size = 22.dp, tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(if (f == "/") "My drive" else f.substringAfterLast('/'), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium)
+                        if (on) Ic(R.drawable.ic_check, size = 20.dp, tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Column(Modifier.background(MaterialTheme.colorScheme.surface).padding(20.dp, 14.dp, 20.dp, 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "To ${if (target == "/") "My drive" else "My drive › " + target.removePrefix("/").replace("/", " › ")}. Files stay on the same accounts; only the folder changes.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Button({ onPick(target) }, Modifier.fillMaxWidth()) { Text(action) }
+            }
+        }
     }
 }
 
@@ -311,15 +440,15 @@ fun TransfersPanel(model: AppModel, onOpen: () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TransfersSheet(model: AppModel, onDismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.padding(16.dp, 0.dp, 16.dp, 24.dp)) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
+        Column(Modifier.padding(20.dp, 0.dp, 20.dp, 24.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Transfers", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                 if (model.transfers.any { it.state != TransferState.Running && it.state != TransferState.Waiting }) TextButton(model::clearFinished) { Text("Clear finished") }
             }
             if (model.transfers.isEmpty()) Text("Nothing is uploading or downloading.", Modifier.padding(vertical = 24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             LazyColumn(Modifier.heightIn(max = 480.dp)) {
-                items(model.transfers, key = { it.id }) { t -> TransferRow(t, model); HorizontalDivider(color = MaterialTheme.colorScheme.outline) }
+                items(model.transfers, key = { it.id }) { t -> TransferRow(t, model) }
             }
         }
     }
@@ -327,23 +456,39 @@ fun TransfersSheet(model: AppModel, onDismiss: () -> Unit) {
 
 @Composable
 private fun TransferRow(t: Transfer, model: AppModel) {
-    Column(Modifier.padding(vertical = 4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(t.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-            if (t.state == TransferState.Running || t.state == TransferState.Waiting) TextButton({ model.cancel(t) }) { Text("Cancel") }
-            val again = t.retry
-            if (again != null && (t.state == TransferState.Failed || t.state == TransferState.Cancelled)) TextButton(again) { Ic(R.drawable.ic_retry, size = 18.dp); Spacer(Modifier.width(6.dp)); Text("Try again") }
+    val uni = LocalUni.current
+    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        val (bg, icon, tint) = when (t.state) {
+            TransferState.Failed -> Triple(uni.badBg, R.drawable.ic_warn, uni.badText)
+            TransferState.Done -> Triple(uni.okBg, R.drawable.ic_check, uni.okText)
+            TransferState.Cancelled, TransferState.Waiting -> Triple(MaterialTheme.colorScheme.surfaceVariant, R.drawable.ic_pause, MaterialTheme.colorScheme.onSurfaceVariant)
+            TransferState.Running -> Triple(MaterialTheme.colorScheme.primaryContainer, if (t.upload) R.drawable.ic_upload else R.drawable.ic_download, MaterialTheme.colorScheme.primary)
         }
-        when (t.state) {
-            TransferState.Waiting -> Text("Waiting…", style = MaterialTheme.typography.bodySmall)
-            TransferState.Running -> {
-                LinearProgressIndicator(progress = { if (t.total > 0) (t.done.toFloat() / t.total).coerceIn(0f, 1f) else 0f }, Modifier.fillMaxWidth())
-                Text(if (t.upload && t.done == 0L) "Preparing…" else "${fmtBytes(t.done)} of ${fmtBytes(t.total)}", style = MaterialTheme.typography.bodySmall)
+        Box(Modifier.size(40.dp).clip(RoundedCornerShape(20.dp)).background(bg), Alignment.Center) { Ic(icon, size = 20.dp, tint = tint) }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(t.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+            when (t.state) {
+                TransferState.Waiting -> Text("Waiting · starts after the current one", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TransferState.Running -> {
+                    LinearProgressIndicator(
+                        progress = { if (t.total > 0) (t.done.toFloat() / t.total).coerceIn(0f, 1f) else 0f },
+                        Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                        color = if (t.upload) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant, drawStopIndicator = {},
+                    )
+                    Text(
+                        if (t.upload && t.done == 0L) "Encrypting…" else "${if (t.upload) "Uploading" else "Downloading"} · ${fmtBytes(t.done)} of ${fmtBytes(t.total)}",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                TransferState.Done -> Text(if (t.upload) "Encrypted and stored" else "Saved", style = MaterialTheme.typography.bodySmall, color = uni.okText)
+                TransferState.Cancelled -> Text("Cancelled", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TransferState.Failed -> Text(t.error ?: "Failed", style = MaterialTheme.typography.bodySmall, color = uni.badText)
             }
-            TransferState.Done -> Text(if (t.upload) "Uploaded" else "Saved", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-            TransferState.Cancelled -> Text("Cancelled", style = MaterialTheme.typography.bodySmall)
-            TransferState.Failed -> Text(t.error ?: "Failed", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
+        if (t.state == TransferState.Running || t.state == TransferState.Waiting) IconButton({ model.cancel(t) }) { Ic(R.drawable.ic_close, size = 20.dp, description = "Cancel ${t.name}") }
+        val again = t.retry
+        if (again != null && (t.state == TransferState.Failed || t.state == TransferState.Cancelled)) SmallButton(again) { Text("Retry") }
     }
 }
 
@@ -353,31 +498,8 @@ fun NameDialog(title: String, label: String, initial: String, action: String, on
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
-        text = { OutlinedTextField(text, { text = it }, label = { Text(label) }, singleLine = true) },
-        confirmButton = { TextButton({ onDone(text) }, enabled = text.isNotBlank()) { Text(action) } },
-        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
-    )
-}
-
-/** A list of folders to choose from, for moving things or placing shared files. */
-@Composable
-fun FolderPicker(folders: List<String>, title: String, onDismiss: () -> Unit, onPick: (String) -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            LazyColumn(Modifier.heightIn(max = 360.dp)) {
-                items(folders) { f ->
-                    Text(
-                        if (f == "/") "My drive" else f.removePrefix("/"),
-                        Modifier.fillMaxWidth().clickable { onPick(f) }.padding(vertical = 12.dp),
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-                }
-            }
-        },
-        confirmButton = {},
+        text = { OutlinedTextField(text, { text = it }, label = { Text(label) }, singleLine = true, shape = RoundedCornerShape(14.dp)) },
+        confirmButton = { Button({ onDone(text) }, enabled = text.isNotBlank()) { Text(action) } },
         dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
     )
 }
@@ -398,30 +520,4 @@ private object SaveAs : androidx.activity.result.contract.ActivityResultContract
 
     override fun parseResult(resultCode: Int, intent: android.content.Intent?): Uri? =
         intent.takeIf { resultCode == android.app.Activity.RESULT_OK }?.data
-}
-
-/** Pick the drives that should each hold a whole copy. Two or more drives means a backup. */
-@Composable
-private fun PlaceDialog(model: AppModel, e: Entry, onDismiss: () -> Unit) {
-    val accounts = model.pool?.accounts ?: return
-    val whole = remember(e) { e.copies.filter { it.size == 1 }.map { it[0] }.toSet() }
-    var chosen by remember { mutableStateOf(accounts.filter { it.label in whole }.map { it.id }.toSet()) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Where is ${e.name} stored?") },
-        text = {
-            Column {
-                Text("Tick the drives that should each keep a full copy. With two or more, losing one drive loses nothing.", style = MaterialTheme.typography.bodySmall)
-                androidx.compose.foundation.layout.Spacer(Modifier.height(8.dp))
-                accounts.forEach { a ->
-                    Row(Modifier.fillMaxWidth().clickable { chosen = if (a.id in chosen) chosen - a.id else chosen + a.id }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Ic(if (a.id in chosen) R.drawable.ic_check_on else R.drawable.ic_check_off, tint = if (a.id in chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(a.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton({ model.setLocations(e, accounts.map { it.id }.filter { it in chosen }); onDismiss() }, enabled = chosen.isNotEmpty()) { Text("Apply") } },
-        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
-    )
 }

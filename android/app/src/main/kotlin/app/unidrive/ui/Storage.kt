@@ -4,109 +4,115 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.unidrive.AppModel
-import app.unidrive.engine.DriveUsage
 
 @Composable
 private fun typeColor(c: String): Color = LocalCategoryColors.current.let { it[c] ?: it.getValue("Other") }
 
-/**
- * A bar for one drive: UniDrive's own files by type, then everything else on the account
- * (Gmail, Photos, …), then what's free. Unlimited drives show only the first two.
- */
 @Composable
-fun DriveMeter(d: DriveUsage, modifier: Modifier = Modifier) {
-    val total = d.total
-    val used = d.used ?: 0L
-    val ours = d.unidriveBytes.coerceAtMost(used.coerceAtLeast(d.unidriveBytes))
-    val other = (used - ours).coerceAtLeast(0)
-    val whole = (total ?: (ours + other)).coerceAtLeast(1L)
-    val free = if (total == null) 0L else (total - ours - other).coerceAtLeast(0)
-    val grey = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-    Row(modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
-        @Composable fun seg(bytes: Long, color: Color) { if (bytes > 0) Box(Modifier.weight(bytes.toFloat() / whole).fillMaxSize().background(color)) }
-        d.byType.entries.sortedByDescending { it.value }.forEach { seg(it.value, typeColor(it.key)) }
-        seg(other, grey)
-        if (free > 0) Box(Modifier.weight(free.toFloat() / whole).fillMaxSize())
+private fun Legend(color: Color, text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.size(8.dp).clip(RoundedCornerShape(2.dp)).background(color))
+        Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun StorageScreen(model: AppModel) {
     val u = model.usage
-    var showAll by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
-    if (u == null) { Box(Modifier.fillMaxSize(), Alignment.Center) { Text("Nothing to show yet.", color = MaterialTheme.colorScheme.onSurfaceVariant) }; return }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    var showAll by rememberSaveable { mutableStateOf(false) }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { ScreenTitle("Storage", inset = 4.dp) { RefreshAction(model) } }
+        if (u == null) {
+            item { Box(Modifier.fillMaxWidth().padding(top = 80.dp), Alignment.Center) { WorkingMark(64.dp, description = "Reading your drives") } }
+            return@LazyColumn
+        }
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Your pool", style = MaterialTheme.typography.titleMedium)
+            UniCard(PaddingValues(18.dp), 10.dp) {
+                val total = u.poolTotal
+                if (total != null) {
+                    Text("Free in your pool", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(fmtBytes(u.poolFree ?: 0), style = MaterialTheme.typography.headlineLarge)
+                        Text("of ${fmtBytes(total)}", Modifier.padding(bottom = 5.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                } else {
+                    Text("Stored in your pool", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(fmtBytes(u.poolUsed), style = MaterialTheme.typography.headlineLarge)
+                }
+                // One segment per account (its UniDrive files), then everything else Google holds.
+                val whole = (total ?: u.poolUsed).coerceAtLeast(1).toFloat()
+                val accounts = model.pool?.accounts.orEmpty()
+                val ours = u.drives.map { d -> d.unidriveBytes / whole to accountColor(accounts.indexOfFirst { it.id == d.id }) }
+                val other = (u.poolUsed - u.drives.sumOf { it.unidriveBytes }).coerceAtLeast(0) / whole
+                Meter(ours + (other to MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)), height = 12.dp)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    u.drives.forEach { d -> Legend(accountColor(accounts.indexOfFirst { it.id == d.id }), "Account ${accounts.indexOfFirst { it.id == d.id } + 1}") }
+                    Legend(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f), "Other Google files")
+                }
                 Text(
-                    u.poolTotal.let { pt -> if (pt == null) "${fmtBytes(u.poolUsed)} used on connected drives"
-                    else "${fmtBytes(u.poolUsed)} of ${fmtBytes(pt)} used · ${fmtBytes(u.poolFree ?: 0)} free" },
-                    style = MaterialTheme.typography.headlineSmall,
+                    "${u.files} file${if (u.files == 1) "" else "s"} · ${fmtBytes(u.storedBytes)} stored by UniDrive",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Text("${u.files} file${if (u.files == 1) "" else "s"} · ${fmtBytes(u.storedBytes)} stored with UniDrive",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         if (u.byType.isNotEmpty()) {
-            item { Text("By type", style = MaterialTheme.typography.titleMedium) }
-            items(u.byType, key = { it.category }) { t ->
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Box(Modifier.size(10.dp).clip(CircleShape).background(typeColor(t.category)))
-                    Text(t.category, Modifier.weight(1f))
-                    Text("${t.files} · ${fmtBytes(t.bytes)}", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-        }
-        item { Text("Drives", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp)) }
-        items(u.drives, key = { it.id }) { d ->
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(d.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (d.status != "ok") Text(d.message.ifEmpty { "Can't reach this drive right now." }, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                else {
-                    DriveMeter(d)
-                    Text(
-                        (d.total.let { t -> if (t == null) "${fmtBytes(d.used ?: 0)} used" else "${fmtBytes(d.used ?: 0)} of ${fmtBytes(t)}" }) +
-                            " · UniDrive ${fmtBytes(d.unidriveBytes)}",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+            item { SectionLabel("By type", Modifier.padding(top = 4.dp)) }
+            item {
+                UniCard(PaddingValues(16.dp, 10.dp), 4.dp) {
+                    val most = u.byType.maxOf { it.bytes }.coerceAtLeast(1).toFloat()
+                    u.byType.forEach { t ->
+                        Column(Modifier.padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(typeColor(t.category)))
+                                Text(t.category, Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                Text("${fmtBytes(t.bytes)} · ${t.files} file${if (t.files == 1) "" else "s"}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Meter(listOf(t.bytes / most to typeColor(t.category)), height = 6.dp)
+                        }
+                    }
                 }
             }
         }
         if (u.largest.isNotEmpty()) {
-            item { Text("Largest files", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp)) }
-            items(if (showAll) u.largest else u.largest.take(3), key = { it.first }) { (path, size) ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(path.removePrefix("/"), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                    Text(fmtBytes(size), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            item { SectionLabel("Largest files", Modifier.padding(top = 4.dp)) }
+            item {
+                UniCard(PaddingValues(6.dp)) {
+                    (if (showAll) u.largest else u.largest.take(3)).forEach { (path, size) ->
+                        val name = path.substringAfterLast('/')
+                        ListRow(
+                            name, subtitle = path.substringBeforeLast('/', "").removePrefix("/").ifEmpty { "My drive" },
+                            leading = { KindTile(false, name, app.unidrive.engine.Categories.forName(name), 38.dp) },
+                        ) { Text(fmtBytes(size), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Clip) }
+                    }
+                    if (u.largest.size > 3) TextButton({ showAll = !showAll }) { Text(if (showAll) "Show fewer" else "Show all ${u.largest.size}") }
                 }
             }
-        }
-        if (u.largest.size > 3) item {
-            androidx.compose.material3.TextButton({ showAll = !showAll }) { Text(if (showAll) "Show fewer" else "Show all ${u.largest.size}") }
         }
     }
 }

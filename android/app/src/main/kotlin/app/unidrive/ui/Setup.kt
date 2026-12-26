@@ -1,6 +1,7 @@
 package app.unidrive.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
@@ -44,23 +45,24 @@ private fun Step(n: Int, text: String) {
     }
 }
 
-/** The logo, what UniDrive is doing, and (only while waiting for a sign-in) a way out. */
+/** The mark acting out the wait, what UniDrive is doing, and (only while waiting for a sign-in) a way out. */
 @Composable
 private fun OpeningScreen(model: AppModel, working: Stage.Working) {
     Column(Modifier.fillMaxSize().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-        androidx.compose.foundation.Image(
-            androidx.compose.ui.res.painterResource(app.unidrive.R.drawable.logo), null,
-            Modifier.size(96.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(24.dp)),
+        if (working.cancellable) WorkingMark(140.dp, description = null) else SealMark(150.dp, loop = true)
+        Spacer(Modifier.height(28.dp))
+        Text(
+            if (working.cancellable) "Finish signing in with Google" else working.text,
+            style = MaterialTheme.typography.headlineSmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
-        Spacer(Modifier.height(16.dp))
-        Text("UniDrive", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
-        Spacer(Modifier.height(24.dp))
-        CircularProgressIndicator()
-        Spacer(Modifier.height(16.dp))
-        Text(working.text, style = MaterialTheme.typography.bodyLarge, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            if (working.cancellable) "Approve UniDrive on the Google page. You'll come straight back here." else "This takes a moment. Your files are never decrypted anywhere but on this phone.",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
         if (working.cancellable) {
-            Spacer(Modifier.height(16.dp))
-            OutlinedButton(onClick = model::cancelSetup) { Text("Cancel") }
+            Spacer(Modifier.height(32.dp))
+            OutlinedButton(onClick = model::cancelSetup, Modifier.fillMaxWidth()) { Text("Cancel") }
         }
     }
 }
@@ -96,12 +98,9 @@ fun SetupScreen(model: AppModel) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 48.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        androidx.compose.foundation.Image(
-            androidx.compose.ui.res.painterResource(app.unidrive.R.drawable.logo), null,
-            Modifier.size(72.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp)),
-        )
-        Text("UniDrive", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
-        Text("Open your pool on this phone", style = MaterialTheme.typography.titleLarge)
+        if (model.builtInClient != null) androidx.compose.material3.IconButton({ model.message = null; advanced = false }, Modifier.padding(start = 0.dp)) { Ic(app.unidrive.R.drawable.ic_back, description = "Back") }
+        else AppIcon(64.dp)
+        Text("Pair with your pool", style = MaterialTheme.typography.headlineMedium)
         Text(
             "You sign in to one Google account. UniDrive finds the others in your pool by itself, " +
                 "so you don't sign in to each one.",
@@ -154,28 +153,28 @@ fun SetupScreen(model: AppModel) {
 @Composable
 private fun GoogleFirstScreen(model: AppModel, onOther: () -> Unit) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 48.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 28.dp, vertical = 40.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        androidx.compose.foundation.Image(
-            androidx.compose.ui.res.painterResource(app.unidrive.R.drawable.logo), null,
-            Modifier.size(72.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp)),
-        )
-        Text("UniDrive", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
-        Text("Welcome", style = MaterialTheme.typography.titleLarge)
+        Spacer(Modifier.height(24.dp))
+        AppIcon(96.dp)
+        Spacer(Modifier.height(8.dp))
+        Text("All your Google drives, as one.", style = MaterialTheme.typography.headlineLarge)
         Text(
-            "Sign in with the Google account you want to start with. If it already has a UniDrive pool you'll open it; " +
-                "if not, you'll create one. You can add more accounts later.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            "Sign in with one account. UniDrive finds the rest of your pool, or helps you start one. You can add more accounts later.",
+            style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        model.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Spacer(Modifier.height(4.dp))
-        Button(model::signInWithGoogle, Modifier.fillMaxWidth()) { Text("Sign in with Google") }
-        androidx.compose.material3.TextButton(onOther) { Text("I have a pairing code, or want to use my own Google client") }
-        Text(
-            "Your files stay encrypted on your own Google drives. This phone keeps your key locked in its secure storage.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        model.message?.let { Note(it, Tone.Bad, app.unidrive.R.drawable.ic_warn) }
+        Spacer(Modifier.weight(1f).height(32.dp))
+        Button(model::signInWithGoogle, Modifier.fillMaxWidth()) { Text("Continue with Google") }
+        OutlinedButton(onOther, Modifier.fillMaxWidth()) { Text("I have a pairing code") }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+            Ic(app.unidrive.R.drawable.ic_lock, size = 18.dp, tint = LocalUni.current.okText)
+            Text(
+                "Files are encrypted on this phone before they reach your drives. Only you hold the key.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -193,12 +192,13 @@ fun PassphraseScreen(model: AppModel, step: Stage.Passphrase) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 48.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        androidx.compose.material3.TextButton(model::cancelPending) { Text("Back") }
-        Text(
-            if (opening) "Open your pool" else "Create your pool",
-            style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary,
-        )
-        Text("Signed in as ${step.email}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        androidx.compose.material3.IconButton(model::cancelPending) { Ic(app.unidrive.R.drawable.ic_back, description = "Back") }
+        Text(if (opening) "Welcome back" else "Create your pool", style = MaterialTheme.typography.headlineMedium)
+        Row(
+            Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surface)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, androidx.compose.foundation.shape.RoundedCornerShape(18.dp)).padding(12.dp, 7.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) { AccountDot(0); Text(step.email, style = MaterialTheme.typography.bodyMedium) }
         Text(
             if (opening) "Enter the passphrase you chose when you made this pool. If the account has several pools, the passphrase picks which one opens."
             else (if (step.poolExists) "This will start another pool on this account, with its own key. Choose a passphrase that is different from your other pools'. " else "This account has no UniDrive pool yet, so we'll start one. ") + "Choose a passphrase: it opens your pool on a new phone or computer. " +
@@ -215,11 +215,13 @@ fun PassphraseScreen(model: AppModel, step: Stage.Passphrase) {
         }
         OutlinedTextField(pass, { pass = it; problem = null }, Modifier.fillMaxWidth(), label = { Text("Passphrase") }, singleLine = true,
             visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+        if (!opening && pass.isNotEmpty()) StrengthMeter(pass)
         if (!opening) {
             OutlinedTextField(again, { again = it; problem = null }, Modifier.fillMaxWidth(), label = { Text("Type it again") }, singleLine = true,
                 visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
         }
-        (problem ?: model.message)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        if (!opening) Note("Write it down somewhere safe. Nobody, not even UniDrive, can reset it for you.", Tone.Warn, app.unidrive.R.drawable.ic_key)
+        (problem ?: model.message)?.let { Note(it, Tone.Bad, app.unidrive.R.drawable.ic_warn) }
         Button(
             onClick = {
                 problem = when {
@@ -266,5 +268,29 @@ private fun PairingCodeInput(code: String, onCode: (String) -> Unit) {
     scanNote?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
     OutlinedButton({ clipboard.primaryClip?.getItemAt(0)?.text?.toString()?.let { onCode(it.trim()) } }) {
         Ic(app.unidrive.R.drawable.ic_paste, size = 18.dp); Spacer(Modifier.width(8.dp)); Text("Or paste from clipboard")
+    }
+}
+
+/** How strong a new passphrase is, in four steps, with a plain word for it. */
+@Composable
+fun StrengthMeter(pass: String) {
+    val words = pass.trim().split(Regex("\\s+")).count { it.length >= 3 }
+    val score = when {
+        pass.length < 14 -> 1
+        pass.length < 20 && words < 4 -> 2
+        pass.length < 28 && words < 5 -> 3
+        else -> 4
+    }
+    val (label, color) = when (score) {
+        1 -> "Too short · use at least 14 characters" to MaterialTheme.colorScheme.error
+        2 -> "Okay · a few more words would help" to LocalUni.current.warnText
+        3 -> "Good" to LocalUni.current.okText
+        else -> "Strong · four or more unrelated words" to LocalUni.current.okText
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            repeat(4) { i -> Box(Modifier.weight(1f).height(6.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(3.dp)).background(if (i < score) color else MaterialTheme.colorScheme.surfaceVariant)) }
+        }
+        Text(label, style = MaterialTheme.typography.labelSmall, color = color)
     }
 }

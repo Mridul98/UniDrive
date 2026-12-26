@@ -62,7 +62,11 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.activity:activity-compose:1.11.0")
     implementation("androidx.core:core-splashscreen:1.0.1")
+    // Opens Google's sign-in page as a tab on top of the app, so the app can come back by itself.
+    implementation("androidx.browser:browser:1.8.0")
     // Scans the pairing QR code with no camera permission; the scanner itself runs inside Google Play services.
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    // Draws the pairing QR code for another device (encoding only; pure Java, no network).
+    implementation("com.google.zxing:core:3.5.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 }

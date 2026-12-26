@@ -11,7 +11,8 @@ import { Api, ApiError, pollJob } from '../api'
 import { useStore, type UploadItem } from '../store'
 import type { DriveInfo, Entry } from '../types'
 import { fmtBytes, fmtDate, joinPath, parentOf, sortEntries } from '../util'
-import { EmptyState, Icon, Logo, Modal, Spinner, catDot } from '../ui'
+import { EmptyState, Icon, KindTile, Modal, Spinner } from '../ui'
+import { AcctDot, Mark } from '../brand'
 
 type ModalState =
   | null
@@ -583,6 +584,8 @@ export function FilesView(): ReactNode {
 
   const crumbs = cwd === '/' ? [''] : cwd.split('/')
   const enabledAccounts = accounts.filter((a) => a.enabled && a.status === 'ok')
+  // Account N gets the same colour here as on the Storage and Accounts pages.
+  const acctIndex = (label: string): number => accounts.findIndex((a) => a.label === label || a.id === label)
 
   return (
     <div
@@ -623,7 +626,7 @@ export function FilesView(): ReactNode {
           })}
         </nav>
         <div className="search-box">
-          <Icon name="search" size={14} />
+          <Icon name="search" size={16} />
           <input
             className="search-input"
             value={query}
@@ -665,6 +668,7 @@ export function FilesView(): ReactNode {
                         setTargets((t) => (e.target.checked ? [...t, a.id] : t.filter((x) => x !== a.id)))
                       }
                     />
+                    <AcctDot index={accounts.indexOf(a)} />
                     <span>{a.label}</span>
                   </label>
                 ))}
@@ -675,8 +679,8 @@ export function FilesView(): ReactNode {
           <button className="btn" onClick={() => setModal({ kind: 'mkdir' })}>
             <Icon name="plus" size={14} /> New folder
           </button>
-          <button className="btn" onClick={() => void syncNow()} title="Refresh and check for changes from other computers (F5)">
-            <Icon name="refresh" size={14} />
+          <button className="icon-btn" onClick={() => void syncNow()} aria-label="Refresh" title="Refresh and check for changes from other computers (F5)">
+            <Icon name="refresh" size={20} />
           </button>
           <button className="btn primary" onClick={() => inputRef.current?.click()}>
             <Icon name="upload" size={14} /> Upload
@@ -702,6 +706,7 @@ export function FilesView(): ReactNode {
         )
       ) : rows.length === 0 ? (
         <EmptyState
+          mark
           icon="files"
           title="This folder is empty"
           hint={
@@ -720,7 +725,13 @@ export function FilesView(): ReactNode {
         )}
         {picked.length > 1 && (
           <div className="bulk-bar" role="toolbar" aria-label="Selected items">
-            <b>{picked.length} selected</b>
+            <b>
+              {picked.length} selected
+              {(() => {
+                const bytes = rows.filter((x) => picked.includes(x.path) && !x.is_dir).reduce((n, x) => n + x.size, 0)
+                return bytes > 0 ? ` · ${fmtBytes(bytes)}` : ''
+              })()}
+            </b>
             <button
               className="btn"
               onClick={() => void downloadMany(rows.filter((x) => picked.includes(x.path)))}
@@ -799,7 +810,7 @@ export function FilesView(): ReactNode {
                 </td>
                 <td className="col-name">
                   <span className="name-cell">
-                    {e.is_dir ? <Icon name="folder" size={17} className="dir-icon" /> : catDot(e.category)}
+                    <KindTile name={e.name} category={e.category} isDir={e.is_dir} />
                     <span className="fname-wrap">
                       <span className="fname" title={e.name}>
                         {e.name}
@@ -822,6 +833,9 @@ export function FilesView(): ReactNode {
                         const text = copy.join(' + ')
                         return (
                           <span className="chip loc" key={i} title={text}>
+                            {copy.map((label) => (
+                              <AcctDot key={label} index={acctIndex(label)} size={8} />
+                            ))}
                             {text}
                           </span>
                         )
@@ -852,7 +866,7 @@ export function FilesView(): ReactNode {
       {dragging && (
         <div className="drop-overlay">
           <div className="drop-card">
-            <Logo size={40} />
+            <Mark size={64} motion="split" />
             <p>
               Drop to upload to <b>{cwd === '/' ? 'My drive' : cwd}</b>
             </p>

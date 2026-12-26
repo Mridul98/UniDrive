@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.jpg" width="120" alt="UniDrive logo">
+  <img src="assets/logo.png" width="120" alt="UniDrive logo">
 </p>
 
 <h1 align="center">UniDrive</h1>
@@ -447,7 +447,7 @@ Requirements:
 
 ```bash
 git clone <this repo>
-cd unified_storage_system
+cd UniDrive
 uv sync
 ```
 
