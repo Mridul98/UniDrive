@@ -56,13 +56,19 @@ export function registerIpc(backend: BackendManager, getWindow: () => BrowserWin
   ipcMain.handle('dialog:save', async (_e, defaultName: string, data: ArrayBuffer) => {
     const win = getWindow()
     if (!win) return false
+    // Keep the file's extension: with a filter for its type, macOS and Windows add it back if
+    // the name is edited, and a name chosen with no extension at all gets the original one.
+    const dot = defaultName.lastIndexOf('.')
+    const ext = dot > 0 ? defaultName.slice(dot + 1) : ''
     const { canceled, filePath } = await dialog.showSaveDialog(win, {
       defaultPath: defaultName,
-      properties: ['createDirectory', 'dontAddToRecent']
+      filters: ext ? [{ name: `${ext.toUpperCase()} file`, extensions: [ext] }, { name: 'All files', extensions: ['*'] }] : [],
+      properties: ['createDirectory', 'dontAddToRecent', 'showOverwriteConfirmation']
     })
     if (canceled || !filePath) return false
-    await writeFile(filePath, Buffer.from(data))
-    shell.showItemInFolder(filePath)
+    const target = ext && extname(filePath) === '' ? `${filePath}.${ext}` : filePath
+    await writeFile(target, Buffer.from(data))
+    shell.showItemInFolder(target)
     return true
   })
 

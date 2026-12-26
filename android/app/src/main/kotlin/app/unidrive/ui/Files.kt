@@ -86,10 +86,11 @@ fun FilesScreen(model: AppModel) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
         if (uris.isNotEmpty()) model.upload(uris, "/" + path.joinToString("/"))
     }
+    val saveContext = androidx.compose.ui.platform.LocalContext.current
     val saver = rememberLauncherForActivityResult(SaveAs) { uri: Uri? ->
         val e = pendingSave
         pendingSave = null
-        if (uri != null && e != null) model.download(e, uri)
+        if (uri != null && e != null) model.download(e, keepExtension(saveContext, uri, e.name))
     }
 
     val here = "/" + path.joinToString("/")
@@ -502,6 +503,26 @@ fun NameDialog(title: String, label: String, initial: String, action: String, on
         confirmButton = { Button({ onDone(text) }, enabled = text.isNotBlank()) { Text(action) } },
         dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
     )
+}
+
+/**
+ * Makes sure the saved file still ends in the original extension. For types Android doesn't
+ * know (drone .LRF/.SRT, .insv, ...) the picker saves a second copy as "clip.LRF (1)" and a
+ * renamed one may lose its extension, and then no app opens it. Renames to "clip (1).LRF".
+ * If the storage app doesn't allow renaming, the file is saved under the name it chose.
+ */
+private fun keepExtension(context: android.content.Context, uri: Uri, original: String): Uri {
+    val ext = original.substringAfterLast('.', "")
+    if (ext.isEmpty() || ext.length > 10) return uri
+    return runCatching {
+        val name = context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: return uri
+        if (name.endsWith(".$ext", ignoreCase = true)) return uri
+        // "clip.LRF (1)" -> "clip (1).LRF"; "clip" -> "clip.LRF"
+        val moved = Regex("^(.*)\\.${Regex.escape(ext)}( \\(\\d+\\))$", RegexOption.IGNORE_CASE).matchEntire(name)
+        val fixed = moved?.let { "${it.groupValues[1]}${it.groupValues[2]}.$ext" } ?: "$name.$ext"
+        android.provider.DocumentsContract.renameDocument(context.contentResolver, uri, fixed) ?: uri
+    }.getOrDefault(uri)
 }
 
 /**
