@@ -246,29 +246,28 @@ def sync():
     _report_sync(_run(lambda: _drive().sync(progress=typer.echo)))
 
 
-key_app = typer.Typer(help="Move the encryption key to another computer.", no_args_is_help=True)
-app.add_typer(key_app, name="key")
+pass_app = typer.Typer(help="The passphrase that opens your pool on another computer or phone.",
+                       no_args_is_help=True)
+app.add_typer(pass_app, name="passphrase")
 
 
-@key_app.command("export")
-def key_export():
-    """Print this computer's key so you can import it on another computer."""
-    typer.echo(_run(lambda: _drive().pairing_code()))
-    typer.secho("Anyone with this code (and access to the drives) can read your files. Store it "
-                "in a password manager; never paste it into chats, tickets or email.",
-                fg=typer.colors.YELLOW, err=True)
+@pass_app.command("set")
+def passphrase_set():
+    """Set or change the passphrase (typed hidden, never put in a command)."""
+    value = typer.prompt("New passphrase", hide_input=True, confirmation_prompt=True)
+    written = _run(lambda: _drive().set_passphrase(value))
+    typer.secho(f"Passphrase saved on {written} account(s). Keep it somewhere safe: it is the "
+                "only way to open your files on a new device.", fg=typer.colors.GREEN)
 
 
-@key_app.command("import")
-def key_import(replace: bool = typer.Option(False, "--replace", help=(
-        "Replace a different key already stored on this computer."))):
-    """Store a key exported from another computer (typed hidden, never put in a command)."""
-    value = typer.prompt("Pairing code", hide_input=True)
+@pass_app.command("unlock")
+def passphrase_unlock():
+    """New computer: after `account add-google`, open the pool with its passphrase."""
+    value = typer.prompt("Passphrase", hide_input=True)
     d = _drive()
-    client = _run(lambda: d.apply_pairing(value, replace=replace))
-    typer.secho("Paired." + (" Google sign-in is set up too." if client else
-                             " Also run: unidrive account set-client FILE"), fg=typer.colors.GREEN)
-    typer.echo("Now run: unidrive account add-google (for each account), then: unidrive sync")
+    _run(lambda: d.unlock_with_passphrase(value))
+    typer.secho("Unlocked.", fg=typer.colors.GREEN)
+    _report_sync(_run(lambda: d.sync(progress=typer.echo)))
 
 
 # ---------------------------------------------------------------- maintenance

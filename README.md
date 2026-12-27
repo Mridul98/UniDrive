@@ -42,8 +42,9 @@ room.
 - **Live upload progress.** The bar first shows the file being read, then the real upload to
   your drives, so it only says *Done* when your file is safely stored.
 - **Use it on several computers, no server.** The drives are the shared state: every computer
-  sees every file. Add a computer with a passphrase, a pairing code, or by approving it from
-  another computer.
+  sees every file. Add a computer or phone with Google sign-in and your pool's passphrase.
+- **Several pools, one app.** Open more than one pool on a device, give each a name, and switch
+  between them. Each pool has its own passphrase, which the app can keep locked on the device.
 - **Desktop app.** Installable on macOS and Windows with its own built-in engine (no Python needed).
 - **Encrypted pieces.** Every stored piece and its metadata is encrypted (AES-256-GCM), so
   whoever owns a Google account in the pool sees only unreadable pieces, never your files or
@@ -139,9 +140,8 @@ into the app.
 
 </details>
 
-> **Other computers and your phone don't repeat this.** The pairing code from your first computer
-> carries the sign-in client, so a new device just scans or pastes it. See
-> [Use it on more than one computer](#use-unidrive-on-more-than-one-computer).
+> **Released apps already include the sign-in client,** so you only do this when building
+> UniDrive yourself. See [Use it on more than one computer](#use-unidrive-on-more-than-one-computer).
 
 ### Step 3: Connect your Google accounts and use it
 
@@ -178,12 +178,6 @@ type and by account.
 UniDrive also runs on Android. It opens the same encrypted pool as the desktop app, so files you
 add on one device show up on the other.
 
-<p>
-  <img src="docs/screenshots/android-signin.png" width="200" alt="Android sign-in screen with Scan QR code">
-  <img src="docs/screenshots/android-guide-1.png" width="200" alt="Google setup, step 1">
-  <img src="docs/screenshots/android-guide-3.png" width="200" alt="Google setup, step 3">
-</p>
-
 ### Install
 
 Download `UniDrive-<version>.apk` from the [latest release](../../releases/latest), open it on the
@@ -195,50 +189,14 @@ over the old version as long as they are signed with the same key.
 You sign in to **one** Google account. UniDrive finds the rest of your pool by itself, so you do
 not sign in to each account.
 
-1. **On a computer where UniDrive is set up**, open **Settings → Pair another computer** and tap
-   **Show code**. A QR code appears next to the pairing code.
-2. **On the phone**, tap **Scan QR code** and point the camera at it. (Scanning uses Google Play
-   services and needs no camera permission. Without Play services, copy the code, send it to the
-   phone and tap **Or paste from clipboard**.)
-3. Tap **Sign in with Google** and choose one account from your pool.
+1. Tap **Continue with Google** and choose one account from your pool.
+2. Type the pool's **passphrase**. If that account has no pool yet, choose a passphrase instead and
+   the phone starts a new pool.
+3. Give the pool a name, and leave **Remember passphrase on this phone** on if you want the phone
+   to keep it (locked with the phone's secure storage; showing it asks for your screen lock).
 
-The pairing code unlocks all your files, so show it only to your own devices, and hide it again
-when you are done.
-
-**Starting from scratch?** You don't need a computer first. On the sign-in screen tap **New to
-UniDrive? Create a new pool**, enter your Google client (or follow the walkthrough to make one),
-choose a passphrase and sign in to one Google account. The phone makes your key, locks it with the
-passphrase, and sets up the pool. Later you can add more Google accounts, and open the same pool on
-another phone or computer with that passphrase. Write the passphrase down: nobody can reset it. If
-the Google account already has a pool, the app tells you to open it instead of creating a second one.
-
-<details>
-<summary><b>No computer set up yet? Create the Google sign-in client on the phone</b></summary>
-
-A pairing code already carries your Google sign-in client. If you start from a passphrase on a
-phone and have no client yet, tap **Use my passphrase instead**, then **I don't have a client yet**.
-The app walks you through the same five steps as the desktop app, opening each Google page and
-giving you the exact values to copy:
-
-| Step | What you do |
-| --- | --- |
-| 1. Create a project | Open Google Cloud and create a project named `UniDrive`. |
-| 2. Turn on the Drive API | Enable the Google Drive API for that project. |
-| 3. Set up the consent screen | App name `UniDrive`, your own email, audience **External** (or **Internal** for a company Workspace), the `drive.file` scope, and your Gmail addresses as test users. |
-| 4. Create the sign-in client | Create an OAuth client of type **Desktop app** and download its JSON. |
-| 5. Give the file to UniDrive | Choose the downloaded `client_secret….json`. The app checks it and fills in your client ID and secret. |
-
-<p>
-  <img src="docs/screenshots/android-guide-3.png" width="200" alt="Step 3: consent screen values to copy">
-  <img src="docs/screenshots/android-guide-4.png" width="200" alt="Step 4: create the OAuth client">
-  <img src="docs/screenshots/android-guide-5.png" width="200" alt="Step 5: choose the downloaded file">
-</p>
-
-Only a **Desktop app** client works. The app refuses a Web application client and any file that
-points sign-in at a non-Google server. While the Google app is in Testing mode, sign-ins expire
-after 7 days; tap **Publish app** under Audience in Google Auth Platform to stop that.
-
-</details>
+**More than one pool?** Tap the pool's name at the top of Files, or *Settings → Switch pool*, to
+switch or **Add another pool**. Write each passphrase down: nobody can reset it.
 
 ---
 
@@ -265,7 +223,7 @@ Press `Ctrl+C` in the terminal to stop sharing. Everyone is signed out straight 
 |---|---|
 | **One PIN, one device** | The PIN is shown only on your computer and works once. After a device connects, a new PIN appears for the next one. Wrong guesses lock sign-in for a while, then retire the PIN. |
 | **Encrypted connection** | Everything between the phone and the computer uses HTTPS. |
-| **Files only** | A shared phone can't see or change your key, passphrase, pairing codes or Google accounts. Those stay on the computer. |
+| **Files only** | A shared phone can't see or change your key, passphrase or Google accounts. Those stay on the computer. |
 | **Sessions end** | A phone is signed out after an hour unused or after 12 hours, and when you stop sharing. |
 | **Your network only** | Only share on a network you trust, such as your own Wi-Fi or hotspot, not a café or hotel network. |
 
@@ -279,39 +237,36 @@ must stay awake and running while you use it.
 ## Use UniDrive on more than one computer
 
 Signing in to Google lets a new computer see your **encrypted** pieces, but not the **key** that
-opens them. *Pairing* is the safe way to hand that key to a new computer. Pick whichever way is
-easiest:
+opens them. Your **passphrase** unlocks the key, and it is the only way in: there are no pairing
+codes, QR codes or recovery codes.
 
-| Way | How | Good for |
-|---|---|---|
-| **Ask my other computer** | On the new computer connect one Google account, then open *Settings → Pair this computer → Ask my other computer*. The other computer shows "wants to join"; type the code shown on the new screen to approve. | Having both computers in front of you |
-| **Scan or paste a code** | On a computer that already works, open *Settings → Pair another computer → Show code*. Paste the code on the new computer, or scan the QR code with the [Android app](#sign-in-on-the-phone). | Phones, or when the old computer isn't handy to approve |
-| **Passphrase** | Set one once in *Settings → Set passphrase*. On the new computer open *Settings → Pair this computer* and type it. | The easiest on a new computer, if you choose a long one (14+ characters) |
+1. Install UniDrive on the new computer and open it.
+2. Click **Sign in with Google** and choose any one account from your pool.
+3. Type the pool's passphrase. The rest of your accounts connect by themselves and your files
+   appear after the first sync.
 
-<img src="docs/screenshots/desktop-pair-qr.png" width="360" alt="Pair another computer: pairing code and QR code">
+You choose the passphrase when you create a pool. If you used UniDrive before passphrases were
+required, the app asks you to set one before you go on. Change it any time in *Settings → This
+pool*.
 
-> **Treat the pairing code like a password.** It unlocks every file you store with UniDrive, and a
-> `UD2-…` code also contains your Google sign-in client secret. Share it only with your own
-> devices, and never in chat, email or tickets.
->
-> **Back it up.** If every computer is lost and you saved neither the code nor a passphrase, the
-> files can't be opened by anyone, including us. The app reminds you until you confirm you saved it.
+> **Nobody can recover a forgotten passphrase.** If you forget it and lose every device that has
+> the pool open, the files can't be opened by anyone, including us. Write it down somewhere safe,
+> or let UniDrive remember it on your devices.
 
 <details>
-<summary><b>Why is pairing needed? Some everyday examples</b></summary>
+<summary><b>Several pools on one computer</b></summary>
 
-| Scenario | What happens |
-|---|---|
-| **You get a new laptop.** You sign in to Google there. | It sees the pool's encrypted pieces but can't open them, so you see no files yet. Pair it (approve from your old computer, enter your passphrase, or paste your code) and every file appears. |
-| **Someone gets into one of your Google accounts** (stolen password, or you shared the account). | They see only random-looking pieces with unreadable names. Without the key they can't read or even list your files. This is the protection pairing gives you. |
-| **Your only computer is stolen or broken.** | Install UniDrive on a new computer, sign in, and unlock with your passphrase or your saved pairing code. Nothing was stored only on the old computer, so no file is lost. |
-| **You never set a passphrase or saved a code, and every computer is lost.** | The files can't be opened by anyone, including us. That's why the app reminds you to back up your code until you confirm. |
-| **A new computer has no Google client file.** | A `UD2-…` pairing code carries the Google client too, so the new computer needs no setup. |
+Click the pool's name at the bottom of the sidebar to switch pools or **Add another pool**. Each
+pool keeps its own file list and its own key in the computer's keychain, and has a name that only
+this computer sees. *Settings → This pool* lets you rename it, change or show its passphrase, and
+**forget** it on this computer (your files stay in Google Drive and open again with sign-in and the
+passphrase). When a passphrase is saved, the passphrase box offers it by pool name, after Touch ID
+or a confirmation.
 
 </details>
 
 <details>
-<summary><b>More about each way, and how computers stay in sync</b></summary>
+<summary><b>How it works, and how computers stay in sync</b></summary>
 
 No server is involved: the Google Drives themselves are the shared state. Syncing never deletes
 anything from a drive, and a computer that can't reach a drive keeps what it knows about that
@@ -319,19 +274,14 @@ drive's files.
 
 - **Sync.** Every computer reads the drives (every 60 s, or Refresh/F5) so new, renamed, moved
   and deleted files appear everywhere. `unidrive sync` does it by hand.
-- **Passphrase.** *Settings → Set passphrase* locks a copy of your key with a passphrase
-  (scrypt + AES-256-GCM) and stores it on your drives; your files are not re-encrypted. Use a long
-  one: anyone who gets into a Google account could try to guess it offline. A forgotten
-  passphrase can't be recovered, but the other ways in still work.
-- **Ask my other computer.** The key travels encrypted through the drive (X25519 + AES-256-GCM).
-  The rest of your accounts connect themselves from an encrypted *pool manifest* kept on the
-  drives.
-- **Code.** `UD1-…` carries the key; `UD2-…` also carries your own Google client. You can also
-  use `unidrive key export` / `unidrive key import`. The QR code is drawn only while the code is
-  shown.
-- **See your computers.** *Settings → Your other computers* lists every computer using your
-  files. (Removing a computer isn't offered yet. To cut off a lost one, remove UniDrive's access
-  at myaccount.google.com/permissions.)
+- **Passphrase.** A copy of your key is locked with the passphrase (scrypt + AES-256-GCM) and
+  stored on your drives; your files are not re-encrypted when you change it. Use a long one:
+  anyone who gets into a Google account could try to guess it offline. In a terminal:
+  `unidrive passphrase set` and, on a new computer after `unidrive account add-google`,
+  `unidrive passphrase unlock`.
+- **Your other accounts** connect themselves from an encrypted *pool manifest* kept on the drives.
+- **See your computers.** *Settings → This pool* lists every computer and phone using the pool.
+  (To cut off a lost one, remove UniDrive's access at myaccount.google.com/permissions.)
 - **Google client for everyone.** Organisations can put a Desktop-app `client_secret.json` at
   `desktop/resources/` (git-ignored) to ship it with the app, or set
   `UNIDRIVE_DEFAULT_CLIENT_FILE`; people then never create their own. Publish the OAuth consent
@@ -347,8 +297,8 @@ drive's files.
   only see one folder of randomly named pieces. Folders and file names exist only inside UniDrive.
 - **UniDrive can only see what it created.** It uses Google's narrowest Drive permission
   (`drive.file`), so it never sees anything else in your Drive.
-- **Lost key = lost files.** Without the key, a passphrase, or a computer that has it, files
-  can't be opened. Back up your pairing code.
+- **Lost passphrase = lost files.** Without the passphrase or a device that has the pool open,
+  files can't be opened. Write the passphrase down.
 - **One copy by default.** Automatically placed files have a single copy. For files you can't
   afford to lose, pick two or more accounts (*Save to* or *Locations*).
 - **Google Docs, Sheets and Slides** created inside Google aren't pooled, only files uploaded
@@ -361,9 +311,8 @@ drive's files.
 |---|---|
 | **You own it** | Your Google Cloud project, your consent screen, your quota. Nobody can disable it for you, and no one else sees your usage. |
 | **Private** | The client only identifies the *app* to Google. Files are encrypted before upload and sign-ins stay on your computers. |
-| **One client for all your computers** | UniDrive only sees files created through the same client, so every computer must use yours. The pairing code carries it, so you set it up once. |
+| **One client for all your computers** | UniDrive only sees files created through the same client, so every computer must use yours. Build it into the app (below) so every device has it. |
 | **Testing mode** | While your Google app is in *Testing*, only addresses added as **Test users** (max 100) can sign in, and sign-ins expire every 7 days. Publish the app ("In production") to remove both. `drive.file` is a non-sensitive scope, so no security assessment is needed. |
-| **Treat the code like a password** | A `UD2-…` code contains your key and your client secret. Share it only with your own computers. |
 | **Shipping an app with a client built in** | Organisations can still build their own installer with a client bundled in (`desktop/resources/client_secret.json` before `npm run dist`). Then anyone with that installer signs in through the organisation's client, which they own and are responsible for. |
 
 </details>
@@ -412,7 +361,7 @@ from source, build it, or understand how it works.
   rebuild the whole folder tree. Computers sync with each other through the drives, never
   through a server. The local file list is only a cache (`unidrive sync`, or `rebuild`).
 - **Same Google client everywhere.** UniDrive only sees files it created, so every computer
-  must sign in through the same Google OAuth client. The pairing code carries it, or ship it
+  must sign in through the same Google OAuth client, so ship it
   built into the app.
 - Folders exist only in UniDrive's catalog. In Google Drive you'll just see one folder of
   randomly named pieces.
@@ -573,7 +522,7 @@ src/unidrive/
   categories.py      file-type buckets for the storage view
   jobs.py            background tasks (Google sign-in, moving files)
   cli.py             `unidrive` command
-  manifest.py, devicepair.py, keyslot.py, devices.py   multi-computer sync, pairing, passphrase
+  manifest.py, keyslot.py, devices.py   multi-computer sync, passphrase
   web/app.py         web server + API (local only)
   web/static/        web app (HTML/CSS/JS, logo)
 tests/               automated tests

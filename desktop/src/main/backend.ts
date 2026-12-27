@@ -3,6 +3,7 @@ import { createInterface } from 'node:readline'
 import { app } from 'electron'
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { engineEnv } from './pools'
 
 export type BackendState = 'starting' | 'ready' | 'crashed' | 'stopped'
 
@@ -48,6 +49,27 @@ export class BackendManager {
       return typeof j.active === 'number' ? j.active : 0
     } catch {
       return 0
+    }
+  }
+
+  /** POST to the running engine; throws with its message on failure. */
+  async post(path: string): Promise<void> {
+    const info = this.info
+    if (!info) throw new Error('The engine is not running.')
+    const res = await fetch(`${info.url}${path}`, {
+      method: 'POST',
+      headers: { 'X-UniDrive-Token': info.token },
+      signal: AbortSignal.timeout(30000)
+    })
+    if (!res.ok) {
+      let msg = `The engine refused (${res.status}).`
+      try {
+        const j = (await res.json()) as { error?: string; detail?: string }
+        msg = j.error || j.detail || msg
+      } catch {
+        /* keep the generic message */
+      }
+      throw new Error(msg)
     }
   }
 
@@ -106,7 +128,7 @@ export class BackendManager {
           // Inside the packaged app, getAppPath() is app.asar (a file, not a folder), which makes
           // spawn fail with ENOENT; run from the user's home folder instead.
           cwd: app.isPackaged ? app.getPath('home') : app.getAppPath(),
-          env: { ...process.env, ...this.clientEnv(), PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' },
+          env: { ...process.env, ...this.clientEnv(), ...engineEnv(), PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' },
           windowsHide: true,
           stdio: ['ignore', 'pipe', 'pipe']
         }
@@ -174,6 +196,13 @@ export class BackendManager {
     }
     this.restarts = 0
     this.emit('ready')
+  }
+
+  /** Stop the engine and start it again for the (newly) active pool. */
+  async restartForPool(): Promise<void> {
+    await this.stop()
+    this.restarts = 0
+    await this.start()
   }
 
   async stop(): Promise<void> {

@@ -111,7 +111,8 @@ fun FilesScreen(model: AppModel) {
                 item {
                     Column {
                         if (chosen.isNotEmpty()) SelectionBar(chosen.size, { selected = emptySet() }, { bulkMoving = true }, { bulkDeleting = true })
-                        else ScreenTitle(if (path.isEmpty()) "My drive" else path.last()) { RefreshAction(model) }
+                        else if (path.isEmpty()) PoolTitle(model) { RefreshAction(model) }
+                        else ScreenTitle(path.last()) { RefreshAction(model) }
                         SearchBox(query) { query = it }
                         if (!searching && path.isNotEmpty() && chosen.isEmpty()) Breadcrumbs(path) { path = path.take(it) }
                         if (searching) Text(

@@ -1,5 +1,6 @@
 package app.unidrive.engine
 
+import java.io.ByteArrayOutputStream
 import java.text.Normalizer
 import java.util.Base64
 import kotlinx.serialization.json.Json
@@ -50,8 +51,7 @@ object KeySlot {
                 aad(kfp, n), "Key slot",
             )
             val keyText = String(key, Charsets.US_ASCII)
-            val pairing = Codes.parse(keyText)
-            if (Codes.fingerprint(pairing.master) != kfp) return null
+            if (Codes.fingerprint(Codes.masterOf(keyText)) != kfp) return null
             return keyText
         } catch (e: Exception) {
             return null   // wrong passphrase, damaged or malformed: all look the same to the caller
@@ -68,5 +68,36 @@ object KeySlot {
         return ("""{"v":1,"kdf":"scrypt","n":$n,"r":$R,"p":$P,"kfp":"$kfp",""" +
             """"salt":"${enc.encodeToString(salt)}","nonce":"${enc.encodeToString(nonce)}","ct":"${enc.encodeToString(sealed)}"}""")
             .toByteArray(Charsets.UTF_8)
+    }
+
+    /**
+     * Keep a copy of this pool's slot on every account in it, like the desktop does on sync.
+     * Without it, an account added later holds the pool's files but not its passphrase slot,
+     * so a new device signing in with that account can't open the pool. Copies the stored
+     * slot as it is (no passphrase needed). Returns how many accounts got a copy.
+     */
+    fun replicate(master: ByteArray, accounts: List<PoolAccount>): Int {
+        val kfp = Codes.fingerprint(master)
+        val only = mapOf("ud_kind" to "keyslot", "ud_kfp" to kfp)
+        val have = mutableMapOf<String, RemoteObject>()
+        val missing = mutableListOf<PoolAccount>()
+        for (a in accounts) {
+            val found = try { a.backend.listObjects(only).firstOrNull() } catch (e: Exception) { continue }
+            if (found != null) have[a.id] = found else missing += a
+        }
+        if (missing.isEmpty()) return 0
+        val (fromId, obj) = have.entries.firstOrNull()?.toPair() ?: return 0
+        if (obj.size > MAX_BYTES) return 0
+        val raw = try {
+            ByteArrayOutputStream().also { out -> accounts.first { it.id == fromId }.backend.download(obj.remoteId, out) }.toByteArray()
+        } catch (e: Exception) { return 0 }
+        // Only copy a well-formed slot for this very key.
+        val inner = runCatching { Json.parseToJsonElement(String(raw, Charsets.UTF_8)).jsonObject["kfp"]?.jsonPrimitive?.content }.getOrNull()
+        if (raw.size > MAX_BYTES || inner != kfp) return 0
+        var copied = 0
+        for (a in missing) {
+            if (runCatching { a.backend.upload(ArraySource(raw), only, "") }.isSuccess) copied++
+        }
+        return copied
     }
 }

@@ -25,7 +25,7 @@ from functools import wraps
 from dataclasses import asdict, dataclass, field
 from typing import BinaryIO
 
-from . import crypto, devicepair, devices, keyslot, manifest, paths, secrets
+from . import crypto, devices, keyslot, manifest, paths, secrets
 from .accounts import AccountRegistry
 from .catalog import ROOT_ID, Catalog, Chunk, Node
 from .categories import category_for, mime_for
@@ -151,7 +151,6 @@ class UnifiedDrive:
         # Share the account list between this person's own computers (never when hosted).
         self.pool_manifest = pool_manifest
         self.manifest_kinds: tuple[str, ...] = ("gdrive",)
-        self._pair_pending: dict | None = None    # this computer's open pairing request
 
     @contextmanager
     def _maint(self):
@@ -1053,53 +1052,20 @@ class UnifiedDrive:
             recovered += 1
         return {"recovered": recovered, "incomplete": incomplete}
 
-    # ---------------------------------------------------------------- pairing
-    def pairing_code(self) -> str:
-        """Code for another computer: this computer's key plus its Google sign-in client."""
-        from .backends import gdrive
-        client = None
-        try:
-            c = gdrive.load_client_config(self.settings.client_secret_path)["installed"]
-            client = (c["client_id"], c["client_secret"])
-        except UniDriveError:
-            pass  # no client set up here yet: the code carries the key only
-        return secrets.pairing_code(client)
-
-    # New computer asks; a computer that already has the key approves (see devicepair.py).
-    def pair_request(self, device_name: str) -> dict:
-        return devicepair.start_request(self, device_name)
-
-    def pair_check(self, replace: bool = False) -> dict:
-        return devicepair.check_response(self, replace)
-
-    def pair_cancel(self) -> None:
-        devicepair.cancel_request(self)
-
-    def pair_requests(self) -> list[dict]:
-        return devicepair.list_requests(self)
-
-    def pair_approve(self, request_id: str, typed_code: str) -> None:
-        devicepair.approve(self, request_id, typed_code)
-
-    def pair_deny(self, request_id: str) -> None:
-        devicepair.deny(self, request_id)
-
-    @property
-    def _backup_flag(self):
-        return self.settings.home / ".key-backup-confirmed"
-
-    def key_backup_status(self) -> dict:
-        """Should the app remind this person to save their recovery code?"""
-        return {"confirmed": self._backup_flag.exists(), "has_files": self.has_stored_files()}
-
-    def confirm_key_backup(self) -> None:
-        self.settings.ensure_home()
-        self._backup_flag.write_text("saved\n")
-        os.chmod(self._backup_flag, 0o600)
-
-    # Passphrase: open your files on a new computer after signing in to Google (keyslot.py).
+    # Passphrase: the only way to open a pool on a new device, after signing in to Google
+    # (keyslot.py). There are no pairing or recovery codes.
     def passphrase_status(self) -> dict:
         return keyslot.status(self)
+
+    def pool_state(self) -> dict:
+        """What the app should ask for: create a pool, unlock one, or set a missing passphrase."""
+        accounts = len(self.accounts.list())
+        files = self.has_stored_files()
+        if not accounts:
+            return {"accounts": 0, "passphrase_set": False, "slots_found": 0, "has_files": files}
+        s = keyslot.status(self)
+        return {"accounts": accounts, "passphrase_set": s["set"], "slots_found": s["found"],
+                "has_files": files}
 
     def set_passphrase(self, passphrase: str) -> int:
         return keyslot.set_passphrase(self, passphrase)
@@ -1107,18 +1073,36 @@ class UnifiedDrive:
     def unlock_with_passphrase(self, passphrase: str) -> None:
         keyslot.unlock(self, passphrase)
 
-    def remove_passphrase(self) -> int:
-        return keyslot.remove(self)
+    def forget_here(self) -> None:
+        """Forget this pool on this device: its key, file list and sign-ins. Nothing in Google
+        Drive changes; the pool opens again with Google sign-in and its passphrase."""
+        secrets.forget_key()
+        self.accounts.forget_all_backends()
+        home = self.settings.home
+        for name in ("catalog.db", "catalog.db-wal", "catalog.db-shm", ".passphrase-set",
+                     ".key-backup-confirmed", "device.json"):
+            (home / name).unlink(missing_ok=True)
 
     def computers(self) -> list[dict]:
         if self.pool_manifest:
             devices.touch_self(self)
         return devices.listing(self)
 
+    def start_over(self) -> None:
+        """Undo an unfinished setup (signed in, passphrase not entered yet) so another Google
+        account can be used. Refused once the pool is open here: then the key on this computer
+        may be the only way to the files, and "Forget this pool" is the deliberate way out."""
+        if self.has_stored_files() or (self.accounts.list() and keyslot.status(self)["set"]):
+            raise UniDriveError("This pool is already open on this computer.")
+        self.forget_here()
+
     def has_stored_files(self) -> bool:
-        """True if this computer's file list has pieces encrypted with its current key."""
+        """True if this computer's file list has pieces encrypted with its current key.
+
+        Unencrypted pieces (from before encryption) don't count: they don't depend on any key,
+        and a new computer lists them as soon as it signs in, before it has the pool's key."""
         with self.catalog.connect() as db:
-            return db.execute("SELECT 1 FROM chunks LIMIT 1").fetchone() is not None
+            return db.execute("SELECT 1 FROM chunks WHERE enc = 1 LIMIT 1").fetchone() is not None
 
     def _swap_key(self, code: str, replace: bool) -> None:
         """Adopt the key in `code`. Google sign-ins saved on this computer are encrypted with
@@ -1152,23 +1136,10 @@ class UnifiedDrive:
             except Exception:
                 log.warning("Could not remove an old pool manifest", exc_info=True)
 
-    def apply_pairing(self, code: str, replace: bool = False) -> bool:
-        """Adopt another computer's key (and Google sign-in client, if the code has one).
-
-        Returns True if a Google sign-in client was installed.
-        """
-        import json as _json
-        from .backends import gdrive
-        pairing = secrets.parse_pairing(code)
-        raw = None
-        if pairing.client_id:
-            raw = _json.dumps({"installed": {
-                "client_id": pairing.client_id, "client_secret": pairing.client_secret}}).encode()
-            gdrive.validate_client_config(raw)  # refuse a bad client before changing the key
-        self._swap_key(code, replace)
-        if raw is not None:
-            self.accounts.set_client_secret(raw)
-        return raw is not None
+    def adopt_key(self, key: str, replace: bool = False) -> None:
+        """Adopt the pool's key, opened from a key slot with the passphrase."""
+        secrets.parse_pairing_code(key)  # refuse anything that isn't a key before changing ours
+        self._swap_key(key, replace)
 
     # ------------------------------------------------------------------- sync
     def sync(self, progress=lambda msg: None) -> dict:

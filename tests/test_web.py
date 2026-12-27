@@ -133,42 +133,18 @@ def test_sync_endpoint_runs_a_job(client):
     assert job["status"] == "done" and job["result"]["added"] == 0
 
 
-def test_pairing_endpoints(client, monkeypatch):
-    from unidrive import secrets
-    code = client.get("/api/pairing/code", headers=H).json()["code"]
-    assert code.startswith("UD1-")
-    assert client.get("/api/pairing/code").status_code == 403           # needs the token
-    bad = client.post("/api/pairing/import", json={"code": "x" * 30}, headers=H)
-    assert bad.status_code == 400 and "valid pairing code" in bad.json()["error"]
-    # Importing the key this computer already has is accepted (here it comes from the env,
-    # which the engine refuses to overwrite).
-    r = client.post("/api/pairing/import", json={"code": code}, headers=H)
-    assert r.status_code == 400 and "UNIDRIVE_MASTER_KEY" in r.json()["error"]
-    monkeypatch.setattr(secrets, "import_key", lambda c, replace=False: None)
-    assert client.post("/api/pairing/import", json={"code": code}, headers=H).json() == {
-        "ok": True, "client_installed": False}
+def test_pairing_and_recovery_codes_are_gone(client):
+    for method, path in (("get", "/api/pairing/code"), ("post", "/api/pairing/import"),
+                         ("get", "/api/pairing/backup"), ("post", "/api/pairing/join"),
+                         ("get", "/api/pairing/requests"), ("post", "/api/pairing/approve"),
+                         ("post", "/api/passphrase/remove")):
+        assert getattr(client, method)(path, headers=H).status_code in (404, 405)
 
 
-def test_device_pairing_endpoints(client):
-    r = client.get("/api/pairing/requests", headers=H)
-    assert r.status_code == 200 and r.json() == {"requests": []}
-    assert client.get("/api/pairing/requests").status_code == 403
-    assert client.post("/api/pairing/approve", json={"id": "nope", "code": "x"},
-                       headers=H).status_code == 422           # ids are validated
-    j = client.post("/api/pairing/join", json={"device_name": "Laptop"}, headers=H).json()
-    assert len(j["id"]) == 32 and len(j["code"]) == 9
-    assert client.get("/api/pairing/join/status", headers=H).json() == {"status": "waiting"}
-    assert client.post("/api/pairing/join/cancel", headers=H).json() == {"ok": True}
-    assert client.get("/api/pairing/join/status", headers=H).json() == {"status": "none"}
-
-
-def test_key_backup_reminder(client):
-    assert client.get("/api/pairing/backup", headers=H).json() == {
-        "confirmed": False, "has_files": False}
-    client.post("/api/upload", files={"file": ("a.txt", b"hi")}, data={"dir": "/"}, headers=H)
-    assert client.get("/api/pairing/backup", headers=H).json()["has_files"] is True
-    assert client.post("/api/pairing/backup/confirm", headers=H).json() == {"ok": True}
-    assert client.get("/api/pairing/backup", headers=H).json()["confirmed"] is True
+def test_pool_state(client):
+    assert client.get("/api/pool/state").status_code == 403
+    s = client.get("/api/pool/state", headers=H).json()
+    assert s == {"accounts": 2, "passphrase_set": False, "slots_found": 0, "has_files": False}
 
 
 def test_devices_endpoint_is_read_only(client):
@@ -191,8 +167,7 @@ def test_passphrase_endpoints(client):
     bad = client.post("/api/passphrase/unlock", json={"passphrase": "not-the-right-phrase-1"},
                       headers=H)
     assert bad.status_code == 400 and "didn't work" in bad.json()["error"]
-    assert client.get("/api/pairing/backup", headers=H).json()["confirmed"] is True
-    assert client.post("/api/passphrase/remove", headers=H).json()["removed"] == 2
+    assert client.get("/api/pool/state", headers=H).json()["passphrase_set"] is True
 
 
 def test_upload_progress_reaches_total(client):

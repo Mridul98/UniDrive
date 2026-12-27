@@ -22,7 +22,7 @@ android {
         versionName = unidriveVersion
         // UniDrive's own Google client (a Desktop-type client; installed apps can't keep it secret, and Google
         // expects that). It comes from the environment (CI secrets), never from the repo. Without it the app
-        // falls back to asking for the person's own client.
+        // can't sign in, and says so on its first screen.
         fun quoted(v: String?) = "\"" + (v ?: "").replace("\\", "\\\\").replace("\"", "\\\"") + "\""
         buildConfigField("String", "GOOGLE_CLIENT_ID", quoted(System.getenv("UNIDRIVE_GOOGLE_CLIENT_ID")))
         buildConfigField("String", "GOOGLE_CLIENT_SECRET", quoted(System.getenv("UNIDRIVE_GOOGLE_CLIENT_SECRET")))
@@ -64,9 +64,10 @@ dependencies {
     implementation("androidx.core:core-splashscreen:1.0.1")
     // Opens Google's sign-in page as a tab on top of the app, so the app can come back by itself.
     implementation("androidx.browser:browser:1.8.0")
-    // Scans the pairing QR code with no camera permission; the scanner itself runs inside Google Play services.
-    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
-    // Draws the pairing QR code for another device (encoding only; pure Java, no network).
-    implementation("com.google.zxing:core:3.5.3")
+    // Asks for the phone's screen lock before showing a saved passphrase.
+    implementation("androidx.biometric:biometric:1.1.0")
+    // biometric pulls in fragment 1.2.5, which rejects the activity-result request codes
+    // used by the Save-as and file pickers ("Can only use lower 16 bits"). 1.3+ fixes it.
+    implementation("androidx.fragment:fragment-ktx:1.8.9")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 }

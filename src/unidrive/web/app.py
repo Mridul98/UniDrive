@@ -112,26 +112,8 @@ class LocationsBody(BaseModel):
     account_ids: list[str] = Field(min_length=1, max_length=50)
 
 
-class PairBody(BaseModel):
-    code: str = Field(min_length=20, max_length=1000)
-    replace: bool = False
-
-
-class JoinBody(BaseModel):
-    device_name: str | None = Field(default=None, max_length=80)
-
-
-class ApproveBody(BaseModel):
-    id: str = Field(pattern=r"^[0-9a-f]{32}$")
-    code: str = Field(max_length=20)
-
-
 class PassphraseBody(BaseModel):
     passphrase: str = Field(min_length=1, max_length=200)
-
-
-class DenyBody(BaseModel):
-    id: str = Field(pattern=r"^[0-9a-f]{32}$")
 
 
 class MemberBody(BaseModel):
@@ -668,28 +650,26 @@ def create_app(drive: UnifiedDrive, token: str | None = None,
         return job.to_dict()
 
     if hosted is None and lan is None:
-        # Pairing moves the encryption key between this person's own computers. A hosted
-        # server's key belongs to the operator (an environment variable) and is never shown.
-        @app.get("/api/pairing/code", dependencies=api)
-        def pairing_code():
-            return {"code": drive.pairing_code()}
+        # A new device opens a pool with Google sign-in and the pool's passphrase; there are
+        # no pairing or recovery codes. The passphrase never appears in logs or responses.
+        @app.get("/api/pool/state", dependencies=api)
+        def pool_state():
+            return drive.pool_state()
 
-        @app.post("/api/pairing/import", dependencies=api)
-        def pairing_import(body: PairBody):
-            # A computer that has stored no files has nothing its old key protects, so a
-            # fresh install can switch keys without a confirmation.
-            replace = body.replace or not drive.has_stored_files()
-            return {"ok": True, "client_installed": drive.apply_pairing(body.code, replace)}
+        @app.post("/api/pool/forget", dependencies=api)
+        def pool_forget():
+            with upload_lock:
+                if transfers["active"]:
+                    raise HTTPException(status_code=409, detail="Wait for uploads and downloads to finish first.")
+            drive.forget_here()
+            return {"ok": True}
 
-    if hosted is None and lan is None:
-        # Add a computer by approval: the new one asks, one that has the key approves.
-        @app.get("/api/pairing/backup", dependencies=api)
-        def key_backup_status():
-            return drive.key_backup_status()
-
-        @app.post("/api/pairing/backup/confirm", dependencies=api)
-        def key_backup_confirm():
-            drive.confirm_key_backup()
+        @app.post("/api/pool/start-over", dependencies=api)
+        def pool_start_over():
+            with upload_lock:
+                if transfers["active"]:
+                    raise HTTPException(status_code=409, detail="Wait for uploads and downloads to finish first.")
+            drive.start_over()
             return {"ok": True}
 
         @app.get("/api/passphrase", dependencies=api)
@@ -705,42 +685,9 @@ def create_app(drive: UnifiedDrive, token: str | None = None,
             drive.unlock_with_passphrase(body.passphrase)
             return {"ok": True}
 
-        @app.post("/api/passphrase/remove", dependencies=api)
-        def passphrase_remove():
-            return {"ok": True, "removed": drive.remove_passphrase()}
-
         @app.get("/api/devices", dependencies=api)
         def devices_list():
             return {"devices": drive.computers(), "enabled": drive.pool_manifest}
-
-        @app.post("/api/pairing/join", dependencies=api)
-        def pairing_join(body: JoinBody):
-            import socket
-            return drive.pair_request(body.device_name or socket.gethostname())
-
-        @app.get("/api/pairing/join/status", dependencies=api)
-        def pairing_join_status(replace: bool = False):
-            return drive.pair_check(replace)
-
-        @app.post("/api/pairing/join/cancel", dependencies=api)
-        def pairing_join_cancel():
-            drive.pair_cancel()
-            return {"ok": True}
-
-        @app.get("/api/pairing/requests", dependencies=api)
-        def pairing_requests():
-            return {"requests": [{"id": r["id"], "name": r["name"]}
-                                 for r in drive.pair_requests()]}
-
-        @app.post("/api/pairing/approve", dependencies=api)
-        def pairing_approve(body: ApproveBody):
-            drive.pair_approve(body.id, body.code)
-            return {"ok": True}
-
-        @app.post("/api/pairing/deny", dependencies=api)
-        def pairing_deny(body: DenyBody):
-            drive.pair_deny(body.id)
-            return {"ok": True}
 
     @app.post("/api/sync", dependencies=api)
     def sync_now():

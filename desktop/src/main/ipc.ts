@@ -1,10 +1,10 @@
-import { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, shell } from 'electron'
+import { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, shell, systemPreferences } from 'electron'
 import { access, mkdir, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
-import { basename, dirname, extname, join, resolve, sep } from 'node:path'
+import { basename, dirname, extname, resolve, sep } from 'node:path'
 import type { BackendManager } from './backend'
 import { loadSettings, saveSettings } from './settings'
 import { checkForUpdate } from './updates'
+import * as pools from './pools'
 
 export interface ContextMenuItem {
   id: string
@@ -123,8 +123,115 @@ export function registerIpc(backend: BackendManager, getWindow: () => BrowserWin
     })
   })
 
+  // ---------------------------------------------------------------- pools
+  const poolList = (): { pools: pools.PoolSummary[]; canRemember: boolean } => ({
+    pools: pools.list(),
+    canRemember: pools.canRemember()
+  })
+
+  const idle = async (): Promise<void> => {
+    if ((await backend.activeTransfers()) > 0)
+      throw new Error('Wait for uploads and downloads to finish, then try again.')
+  }
+
+  /** Touch ID where the Mac has it, otherwise a plain confirmation. */
+  const confirmOwner = async (alias: string): Promise<boolean> => {
+    const reason = `show the passphrase for “${alias}”`
+    if (process.platform === 'darwin' && systemPreferences.canPromptTouchID()) {
+      try {
+        await systemPreferences.promptTouchID(reason)
+        return true
+      } catch {
+        return false
+      }
+    }
+    const win = getWindow()
+    const options = {
+      type: 'warning' as const,
+      title: 'UniDrive',
+      message: `Show the passphrase for “${alias}”?`,
+      detail: 'Anyone who sees it and can sign in to one of your Google accounts can open your files.',
+      buttons: ['Show', 'Cancel'],
+      defaultId: 1,
+      cancelId: 1,
+      noLink: true
+    }
+    const { response } = win ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options)
+    return response === 0
+  }
+
+  ipcMain.handle('pools:list', () => poolList())
+
+  ipcMain.handle('pools:switch', async (_e, id: unknown) => {
+    await idle()
+    pools.setActive(id)
+    await backend.restartForPool()
+    return poolList()
+  })
+
+  // A new, empty pool becomes active; the app then shows sign-in and passphrase for it.
+  ipcMain.handle('pools:add', async () => {
+    await idle()
+    const id = pools.add('New pool')
+    pools.setActive(id)
+    await backend.restartForPool()
+    return { id, ...poolList() }
+  })
+
+  // Leave an unfinished "add pool" and go back to the pool that was open before.
+  ipcMain.handle('pools:discard', async (_e, id: unknown, back: unknown) => {
+    if (String(id) === 'default') throw new Error('Unknown pool.')
+    await backend.stop()
+    pools.forget(id)
+    try {
+      pools.setActive(back)
+    } catch {
+      /* the earlier pool is gone; the first one stays active */
+    }
+    await backend.restartForPool()
+    return poolList()
+  })
+
+  ipcMain.handle('pools:rename', (_e, id: unknown, alias: unknown) => {
+    pools.rename(id, alias)
+    return poolList()
+  })
+
+  ipcMain.handle('pools:remember', (_e, id: unknown, passphrase: unknown) => {
+    pools.remember(id, passphrase === null ? null : passphrase)
+    return poolList()
+  })
+
+  // Returns a saved passphrase: to show it ('show'), or to fill a field ('use'). Both need Touch
+  // ID or a confirmation, so a stranger at an unlocked computer can't read it in one click.
+  ipcMain.handle('pools:passphrase', async (_e, id: unknown) => {
+    const alias = pools.list().find((p) => p.id === String(id))?.alias ?? 'this pool'
+    if (!(await confirmOwner(alias))) return null
+    return pools.passphraseOf(id)
+  })
+
+  // Forget the open pool on this computer. The pool stays in Google Drive.
+  ipcMain.handle('pools:forget', async () => {
+    await idle()
+    const current = pools.active()
+    await backend.post('api/pool/forget')
+    await backend.stop()
+    pools.forget(current.id)
+    await backend.restartForPool()
+    return poolList()
+  })
+
+  // Unfinished setup: drop this computer's sign-in (nothing in Google Drive changes) and go back
+  // to "Sign in with Google". The engine refuses once the pool is open here.
+  ipcMain.handle('pools:start-over', async () => {
+    await idle()
+    await backend.post('api/pool/start-over')
+    await backend.restartForPool()
+    return poolList()
+  })
+
   ipcMain.handle('shell:open-data', async () => {
-    const dir = process.env['UNIDRIVE_HOME'] || join(homedir(), '.unidrive')
+    const dir = pools.active().home
     await shell.openPath(dir)
     return dir
   })

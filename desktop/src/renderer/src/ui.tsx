@@ -13,6 +13,7 @@ const PATHS: Record<string, ReactNode> = {
   plus: <><path d="M10 4v12" /><path d="M4 10h12" /></>,
   kebab: <><circle cx="10" cy="4.5" r="1.3" /><circle cx="10" cy="10" r="1.3" /><circle cx="10" cy="15.5" r="1.3" /></>,
   chevron: <path d="m7.5 4 6 6-6 6" />,
+  chevronDown: <path d="m4 7.5 6 6 6-6" />,
   x: <><path d="m5 5 10 10" /><path d="M15 5 5 15" /></>,
   check: <path d="m4 10.5 4 4 8-9" />,
   trash: <><path d="M3.5 5.5h13" /><path d="M8 5.5V3.8c0-.7.6-1.3 1.3-1.3h1.4c.7 0 1.3.6 1.3 1.3v1.7" /><path d="M5.5 5.5 6.4 17a1 1 0 0 0 1 .9h5.2a1 1 0 0 0 1-.9l.9-11.5" /></>,

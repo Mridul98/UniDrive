@@ -9,7 +9,7 @@ The computer keeps the key and does all the work; the other device is only a bro
 - After sign-in the browser holds a random session id in an HttpOnly, Secure cookie. Only a
   hash is kept here, sessions expire, and everything is forgotten when sharing stops.
 - Only an explicit list of file operations is reachable (see ALLOWED). The key, passphrase,
-  pairing, account management and shutdown are not.
+  passphrases, account management and shutdown are not.
 """
 
 from __future__ import annotations

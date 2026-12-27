@@ -23,6 +23,18 @@ export interface ContextMenuItem {
   checked?: boolean
 }
 
+export interface PoolSummary {
+  id: string
+  alias: string
+  active: boolean
+  saved: boolean
+}
+
+export interface PoolList {
+  pools: PoolSummary[]
+  canRemember: boolean
+}
+
 export interface Settings {
   theme: 'system' | 'light' | 'dark'
   minimizeToTray: boolean
@@ -60,6 +72,19 @@ const api = {
     ipcRenderer.invoke('app:check-update'),
   appInfo: (): Promise<{ version: string; platform: string; electron: string; chrome: string }> =>
     ipcRenderer.invoke('app:info'),
+
+  pools: {
+    list: (): Promise<PoolList> => ipcRenderer.invoke('pools:list'),
+    switchTo: (id: string): Promise<PoolList> => ipcRenderer.invoke('pools:switch', id),
+    add: (): Promise<PoolList & { id: string }> => ipcRenderer.invoke('pools:add'),
+    discard: (id: string, back: string): Promise<PoolList> => ipcRenderer.invoke('pools:discard', id, back),
+    rename: (id: string, alias: string): Promise<PoolList> => ipcRenderer.invoke('pools:rename', id, alias),
+    remember: (id: string, passphrase: string | null): Promise<PoolList> =>
+      ipcRenderer.invoke('pools:remember', id, passphrase),
+    passphrase: (id: string): Promise<string | null> => ipcRenderer.invoke('pools:passphrase', id),
+    forget: (): Promise<PoolList> => ipcRenderer.invoke('pools:forget'),
+    startOver: (): Promise<PoolList> => ipcRenderer.invoke('pools:start-over')
+  },
 
   onMenu: (cb: (action: string) => void): (() => void) => {
     const listener = (_e: unknown, action: string): void => cb(action)

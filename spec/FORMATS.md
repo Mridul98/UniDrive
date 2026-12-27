@@ -11,12 +11,12 @@ Everything below is written to, or read from, a person's Google Drive, so the Py
    version with a clear "update UniDrive" message instead of guessing.
 4. Update the Kotlin engine and its tests in the same release.
 
-Vector files: `piece.json`, `text.json`, `keyslot.json`, `codes.json`, `manifest.json`,
-`device_pairing.json`. Each has a `description` and fixed inputs; the test keys are public.
+Vector files: `piece.json`, `text.json`, `keyslot.json`, `codes.json`, `manifest.json`.
+Each has a `description` and fixed inputs; the test keys are public.
 
 ## Keys
-- Master key: 32 random bytes. Its text form is URL-safe base64 (a Fernet key), shown to people
-  only as a pairing code.
+- Master key: 32 random bytes. Its text form is URL-safe base64 (a Fernet key). It is never shown
+  to people: a new device gets it by opening a key slot with the pool's passphrase.
 - Key fingerprint: `sha256(b"unidrive key fingerprint v1" + master).hex()[:16]`.
 
 ## Encrypted piece (`piece.json`)
@@ -53,8 +53,9 @@ with associated data `unidrive keyslot v1|<kfp>|scrypt|<n>|8|1`. Only n of 2^16,
 are accepted (2^18 needs about 256 MiB of memory). The opened key must be a valid key whose
 fingerprint equals `kfp`. Minimum passphrase length 14 characters.
 
-## Pairing codes (`codes.json`)
-base32 without padding, in groups of 4 joined by `-`. `UD1-` + 32 key bytes. `UD2-` + key +
+## Key codes (`codes.json`)
+No longer shown to people (pairing codes were removed); kept so engines read key text in either
+form. base32 without padding, in groups of 4 joined by `-`. `UD1-` + 32 key bytes. `UD2-` + key +
 compact JSON `{"i": client_id, "s": client_secret}` + first 4 bytes of SHA-256 of that body.
 Parsing ignores case and whitespace.
 
@@ -66,15 +67,8 @@ Properties `ud_kind=manifest`, `ud_enc=1`, `ud_kfp`. Body (at most 1 MiB), encry
 scopes). Merge rule: newest `updated` wins per account / device; `removed: true` entries are
 tombstones. One identical copy is kept on every connected account.
 
-## Device pairing (`device_pairing.json`)
-Request (new computer): property `ud_kind=pairreq`, `ud_rid` (32 hex), content `UD`, description
-JSON `{"pub": base64url X25519 public key, "name", "ts"}`. Expires after 15 minutes.
-Verification code (shown on both screens): base32 of `sha256(b"unidrive pairing code v1" +
-pub)[:5]`, displayed `XXXX-XXXX`.
-Response (existing computer): `ud_kind=pairresp`, `ud_for=<rid>`, description JSON
-`{"epk","n","ct"}` (base64url). key = HKDF-SHA256(X25519(ephemeral private, pub), no salt, info =
-`unidrive device pairing v1` + rid); AES-256-GCM with the rid as associated data; plaintext =
-a pairing code.
+Device pairing (`pairreq`/`pairresp` objects) was removed. Engines ignore such objects left on
+a drive by older versions.
 
 ## Not shared
 The local catalog (SQLite), Fernet-encrypted token storage on a computer, and the HTTP API are

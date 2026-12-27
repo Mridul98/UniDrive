@@ -15,6 +15,7 @@ import androidx.compose.runtime.setValue
 import app.unidrive.engine.AlreadyExistsException
 import app.unidrive.engine.AuthExpiredException
 import app.unidrive.engine.FileSource
+import app.unidrive.engine.KeySlot
 import app.unidrive.engine.InvalidPathException
 import app.unidrive.engine.Paths
 import app.unidrive.engine.DeviceInfo
@@ -59,7 +60,7 @@ sealed interface Stage {
     /** Busy. [cancellable] is true only while waiting for the person to sign in. */
     data class Working(val text: String, val cancellable: Boolean = false) : Stage
     /** Signed in to Google; now asking for the passphrase that opens (or will lock) the pool on [email]. */
-    data class Passphrase(val email: String, val poolExists: Boolean) : Stage
+    data class Passphrase(val email: String, val poolExists: Boolean, val alias: String? = null) : Stage
     data object Ready : Stage
 }
 
@@ -72,15 +73,6 @@ class Transfer(val id: Int, val name: String, total: Long, val upload: Boolean =
     var error by mutableStateOf<String?>(null)
     /** Puts a failed or cancelled transfer back in the queue (uploads only). */
     var retry: (() -> Unit)? = null
-}
-
-/** How the person is proving they own the pool. */
-sealed interface Proof {
-    /** A pairing code that carries the key and the Google client (UD2-…). */
-    data class Code(val code: String) : Proof
-
-    /** The passphrase, plus the Google client (needed because a passphrase does not carry it). */
-    data class Passphrase(val passphrase: String, val clientId: String, val clientSecret: String) : Proof
 }
 
 /** Everything the screens show, and the work behind the buttons. */
@@ -137,27 +129,180 @@ class AppModel(private val app: Application) {
 
     fun start() {
         if (stage != Stage.Loading) return
-        val saved = vault.load()
-        if (saved == null) { stage = Stage.Setup; return }
-        scope.launch { reconnect(saved) }
+        pools = vault.load()
+        val first = pools.current
+        if (first == null) { stage = Stage.Setup; return }
+        scope.launch { reconnect(first) }
     }
 
-    private fun reconnect(saved: Saved) {
-        stage = Stage.Working("Opening your pool…")
+    private fun reconnect(entry: SavedPool) {
+        val saved = entry.saved
+        stage = Stage.Working("Opening ${entry.alias}…")
         try {
             keepAlive("Opening your pool…") {
                 val creds = GoogleCredentials(saved.refreshToken, saved.clientId, saved.clientSecret)
                 val backend = DriveBackend.connect(creds, saved.folderId, http)
+                usePool(entry.id)
                 open(Codes.masterOf(saved.keyText), creds, backend, saved.accountId, saved.label)
             }
         } catch (e: AuthExpiredException) {
-            message = "Google sign-in for ${saved.label} expired. Sign in again to keep using this pool."
+            message = "Google sign-in for ${saved.label} expired. Sign in again, then enter the passphrase for ${entry.alias}."
             stage = Stage.Setup
         } catch (e: UniDriveException) {
             message = e.message
             // Keep what we have: the person can retry without losing their saved pool.
             stage = Stage.Setup
+        } catch (e: Exception) {
+            message = "Couldn't open ${entry.alias}: ${e.message}"
+            stage = Stage.Setup
         }
+    }
+
+    // ------------------------------------------------------------------ several pools on one phone
+
+    /** Every pool this phone has opened, by the name the person gave each. */
+    var pools by mutableStateOf(Pools.Empty)
+        private set
+
+    /** The pool that is open (or was last open) on this phone. */
+    val currentPool: SavedPool? get() = pools.current
+
+    private fun anyTransferRunning() = transfers.any { it.state == TransferState.Running || it.state == TransferState.Waiting }
+
+    /** Forgets what is on screen from the open pool, so another can be opened. Saved pools stay. */
+    private fun closePool() {
+        pool = null; scan = null; tree = null; usage = null; editor = null; shared = emptyList()
+        transfers.clear()
+        emptyFolders.clear()
+    }
+
+    /** Opens another saved pool. Refused while files are moving, because they belong to the open one. */
+    fun switchPool(id: String) {
+        val entry = pools.byId(id) ?: return
+        if (pool != null && id == pools.active) return
+        if (anyTransferRunning()) {
+            message = "Wait for uploads and downloads to finish, or cancel them, before switching pools."
+            return
+        }
+        message = null
+        closePool()
+        pools = pools.copy(active = id)
+        vault.save(pools)
+        scope.launch { reconnect(entry) }
+    }
+
+    /** Leaves the open pool (it stays saved) and goes back to Google sign-in to open or create another. */
+    fun addPool() {
+        if (anyTransferRunning()) {
+            message = "Wait for uploads and downloads to finish, or cancel them, before adding a pool."
+            return
+        }
+        message = null
+        closePool()
+        stage = Stage.Setup
+    }
+
+    fun renamePool(id: String, alias: String): String? {
+        val name = cleanAlias(alias) ?: return "Give the pool a name of up to $MAX_ALIAS characters."
+        pools = pools.copy(pools = pools.pools.map { if (it.id == id) it.copy(alias = name) else it })
+        vault.save(pools)
+        return null
+    }
+
+    /** Removes a pool from this phone only: its key, sign-in and saved passphrase. Nothing on the drives changes. */
+    fun forgetPool(id: String) {
+        val wasOpen = id == pools.current?.id && pool != null
+        if (wasOpen && anyTransferRunning()) {
+            message = "Wait for uploads and downloads to finish, or cancel them, before removing this pool."
+            return
+        }
+        message = null
+        folderPrefs.edit().remove(prefKey("empty", id)).remove(prefKey("paused", id)).apply()
+        val rest = pools.pools.filter { it.id != id }
+        val active = if (pools.active == id) rest.firstOrNull()?.id else pools.active
+        pools = Pools(active, rest)
+        vault.save(pools)
+        if (wasOpen) {
+            closePool()
+            val next = pools.current
+            if (next == null) stage = Stage.Setup else scope.launch { reconnect(next) }
+        }
+    }
+
+    /** The passphrase saved for [id], or null. Only call this after the phone's screen lock was checked. */
+    fun savedPassphrase(id: String): String? = pools.byId(id)?.passphrase
+
+    /** Saved passphrases, by pool name, for filling in the passphrase box. */
+    val savedPassphrases: List<Pair<String, String>> get() = pools.pools.mapNotNull { p -> p.passphrase?.let { p.alias to it } }
+
+    /** Stops keeping the passphrase for [id] on this phone. */
+    fun forgetPassphrase(id: String) {
+        pools = pools.copy(pools = pools.pools.map { if (it.id == id) it.copy(passphrase = null) else it })
+        vault.save(pools)
+    }
+
+    /** What the Settings screen is checking right now, or null. */
+    var passphraseWork by mutableStateOf<String?>(null)
+        private set
+
+    /** Keeps [passphrase] for the open pool, after checking with the drives that it really opens this pool. */
+    fun rememberPassphrase(passphrase: String, onDone: (String?) -> Unit) {
+        val p = pool ?: return
+        val entry = pools.current ?: return
+        if (passphraseWork != null) return
+        passphraseWork = "Checking your passphrase…"
+        scope.launch {
+            val problem = try {
+                keepAlive("Checking your passphrase…") {
+                    val key = p.accounts.firstNotNullOfOrNull { a -> runCatching { PoolConnector.unlockWithPassphrase(a.backend, passphrase) }.getOrNull() }
+                    if (key == null || Codes.fingerprint(Codes.masterOf(key)) != Codes.fingerprint(p.master)) {
+                        "That passphrase doesn't open ${entry.alias}. Check it and try again."
+                    } else {
+                        pools = pools.copy(pools = pools.pools.map { if (it.id == entry.id) it.copy(passphrase = passphrase) else it })
+                        vault.save(pools)
+                        null
+                    }
+                }
+            } catch (e: Exception) {
+                fail(e)
+            } finally {
+                passphraseWork = null
+            }
+            onDone(problem)
+        }
+    }
+
+    /** Settings that belong to one pool are kept under its id (the first pool keeps the names from before). */
+    private fun prefKey(base: String, id: String) = if (id == Vault.MIGRATED) base else "$base:$id"
+
+    private var poolId: String = Vault.MIGRATED
+
+    /** Reads the open pool's own settings: empty folders and paused accounts. */
+    private fun usePool(id: String) {
+        poolId = id
+        emptyFolders.clear()
+        folderPrefs.getStringSet(prefKey("empty", id), emptySet())?.forEach { runCatching { Paths.split(it) }.getOrNull()?.let(emptyFolders::add) }
+        paused = folderPrefs.getStringSet(prefKey("paused", id), emptySet()) ?: emptySet()
+    }
+
+    private fun cleanAlias(alias: String): String? =
+        alias.filter { !it.isISOControl() }.trim().takeIf { it.isNotEmpty() && it.length <= MAX_ALIAS }
+
+    /** Adds the pool just opened (or updates it, if this phone already had it) and makes it the open one. */
+    private fun remember(saved: Saved, alias: String, passphrase: String?) {
+        val fp = Codes.fingerprint(Codes.masterOf(saved.keyText))
+        val same = pools.pools.firstOrNull { Codes.fingerprint(Codes.masterOf(it.saved.keyText)) == fp }
+        val name = cleanAlias(alias) ?: same?.alias ?: saved.label
+        val entry = SavedPool(same?.id ?: poolId, name, passphrase, saved)
+        pools = Pools(entry.id, if (same != null) pools.pools.map { if (it.id == same.id) entry else it } else pools.pools + entry)
+        vault.save(pools)
+    }
+
+    /** The id the next pool opened will be saved under: an existing one if this phone already has its key. */
+    private fun idFor(keyText: String): String {
+        val fp = Codes.fingerprint(Codes.masterOf(keyText))
+        return pools.pools.firstOrNull { Codes.fingerprint(Codes.masterOf(it.saved.keyText)) == fp }?.id
+            ?: if (pools.pools.isEmpty() && !folderPrefs.contains("empty") && !folderPrefs.contains("paused")) Vault.MIGRATED else Pools.newId()
     }
 
     // ------------------------------------------------------------------ first-time setup
@@ -233,8 +378,11 @@ class AppModel(private val app: Application) {
         }
     }
 
-    /** Step 2: the passphrase opens the account's pool, or (if it has none) becomes the new pool's passphrase. */
-    fun finishWithPassphrase(passphrase: String, makeNew: Boolean = false) {
+    /**
+     * Step 2: the passphrase opens the account's pool, or (if it has none, or [makeNew]) becomes the
+     * new pool's passphrase. The pool is saved on this phone as [alias]; with [keep] the passphrase too.
+     */
+    fun finishWithPassphrase(passphrase: String, alias: String, keep: Boolean, makeNew: Boolean = false) {
         val p = pending ?: run { stage = Stage.Setup; return }
         message = null
         scope.launch {
@@ -245,136 +393,37 @@ class AppModel(private val app: Application) {
                         val keyText = PoolConnector.unlockWithPassphrase(p.backend, passphrase)
                             ?: throw InvalidInputException(
                                 if (p.backend.listObjects(mapOf("ud_kind" to "keyslot")).any())
-                                    "That passphrase did not open a pool on this account. Check it and try again, or use a pairing code."
+                                    "That passphrase did not open a pool on this account. Check it and try again."
                                 else
-                                    "This account's pool has no passphrase set. Use a pairing code from a computer (Settings, Pair another computer), or set a passphrase there first.")
+                                    "This account's pool has no passphrase yet. Open UniDrive on a computer that uses this pool and set one in Settings, then try again.")
                         val key = Codes.masterOf(keyText)
+                        val saved = Saved(Codes.keyText(key), p.clientId, p.clientSecret, p.creds.refreshToken, p.id, p.email, p.backend.folderId)
+                        usePool(idFor(saved.keyText))
                         open(key, p.creds, p.backend, p.id, p.email)
-                        vault.save(Saved(Codes.keyText(key), p.clientId, p.clientSecret, p.creds.refreshToken, p.id, p.email, p.backend.folderId))
+                        remember(saved, alias, passphrase.takeIf { keep })
                     } else {
                         PoolCreator.checkPassphrase(passphrase)
                         stage = Stage.Working("Setting up your pool…")
                         val created = PoolCreator.create(p.backend, p.id, p.email, p.creds, p.backend.folderId, passphrase, device(), allowExisting = p.exists)
+                        val saved = Saved(created.keyText, p.clientId, p.clientSecret, p.creds.refreshToken, p.id, p.email, p.backend.folderId)
+                        usePool(idFor(saved.keyText))
                         open(created.master, p.creds, p.backend, p.id, p.email)
-                        vault.save(Saved(created.keyText, p.clientId, p.clientSecret, p.creds.refreshToken, p.id, p.email, p.backend.folderId))
+                        remember(saved, alias, passphrase.takeIf { keep })
                     }
                     pending = null
                 }
             } catch (e: UniDriveException) {
-                message = e.message; stage = Stage.Passphrase(p.email, p.exists)   // stay signed in; try again
+                closePool()
+                message = e.message; stage = Stage.Passphrase(p.email, p.exists, alias)   // stay signed in; try again
             } catch (e: Exception) {
-                message = "Something went wrong: ${e.message}"; stage = Stage.Passphrase(p.email, p.exists)
-            }
-        }
-    }
-
-    /** Opens the signed-in account's pool with a pairing code instead of a passphrase. */
-    fun finishWithCode(code: String) {
-        val p = pending ?: run { stage = Stage.Setup; return }
-        message = null
-        scope.launch {
-            try {
-                keepAlive("Opening your pool…") {
-                    val key = Codes.parse(code).master   // the client in a UD2 code is not needed: this phone already signed in
-                    stage = Stage.Working("Opening your pool…")
-                    open(key, p.creds, p.backend, p.id, p.email)
-                    vault.save(Saved(Codes.keyText(key), p.clientId, p.clientSecret, p.creds.refreshToken, p.id, p.email, p.backend.folderId))
-                    pending = null
-                }
-            } catch (e: UniDriveException) {
-                message = e.message; stage = Stage.Passphrase(p.email, p.exists)
-            } catch (e: Exception) {
-                message = "Something went wrong: ${e.message}"; stage = Stage.Passphrase(p.email, p.exists)
+                closePool()
+                message = "Something went wrong: ${e.message}"; stage = Stage.Passphrase(p.email, p.exists, alias)
             }
         }
     }
 
     /** Leaves the passphrase step and forgets the sign-in that was waiting. */
     fun cancelPending() { pending = null; message = null; stage = Stage.Setup }
-
-    fun connect(proof: Proof) {
-        message = null
-        cancelSignIn.set(false)
-        scope.launch {
-            try {
-                keepAlive("Signing in to Google…") { connectNew(proof) }
-            } catch (e: CancelledException) {
-                message = "Sign-in was cancelled."
-                stage = Stage.Setup
-            } catch (e: UniDriveException) {
-                message = e.message
-                stage = Stage.Setup
-            } catch (e: Exception) {
-                message = "Something went wrong: ${e.message}"
-                stage = Stage.Setup
-            }
-        }
-    }
-
-    private fun connectNew(proof: Proof) {
-        val (clientId, clientSecret, master) = when (proof) {
-            is Proof.Code -> {
-                val p = Codes.parse(proof.code)
-                val id = p.clientId ?: throw InvalidInputException(
-                    "This code has only the key. Use the longer pairing code that starts with UD2-, or sign in with your passphrase.")
-                Triple(id, p.clientSecret!!, p.master)
-            }
-            is Proof.Passphrase -> {
-                if (proof.clientId.isBlank() || proof.clientSecret.isBlank()) throw InvalidInputException("Enter the Google client ID and secret.")
-                Triple(proof.clientId.trim(), proof.clientSecret.trim(), null)
-            }
-        }
-        stage = Stage.Working("Waiting for you to sign in to Google in the browser…", cancellable = true)
-        val creds = signInWithBrowser(clientId, clientSecret)
-        stage = Stage.Working("Opening your pool…")
-        val backend = DriveBackend.connect(creds, null, http)
-        val (accountId, email) = backend.whoami()
-        val key = master ?: run {
-            stage = Stage.Working("Unlocking with your passphrase…")
-            val keyText = PoolConnector.unlockWithPassphrase(backend, (proof as Proof.Passphrase).passphrase)
-                ?: throw InvalidInputException("That passphrase did not open this pool. Check it, and that you signed in to an account that is part of the pool.")
-            Codes.masterOf(keyText)
-        }
-        open(key, creds, backend, accountId, email)
-        vault.save(Saved(Codes.keyText(key), clientId, clientSecret, creds.refreshToken, accountId, email, backend.folderId))
-    }
-
-    /**
-     * Starts a brand-new pool from this phone: signs in to one Google account, makes a key, locks
-     * it with [passphrase] on the drive, and writes the pool's first manifest.
-     */
-    fun createPool(clientId: String, clientSecret: String, passphrase: String) {
-        message = null
-        cancelSignIn.set(false)
-        scope.launch {
-            try {
-                keepAlive("Creating your pool…") { createNew(clientId.trim(), clientSecret.trim(), passphrase) }
-            } catch (e: CancelledException) {
-                message = "Sign-in was cancelled."
-                stage = Stage.Setup
-            } catch (e: UniDriveException) {
-                message = e.message
-                stage = Stage.Setup
-            } catch (e: Exception) {
-                message = "Something went wrong: ${e.message}"
-                stage = Stage.Setup
-            }
-        }
-    }
-
-    private fun createNew(clientId: String, clientSecret: String, passphrase: String) {
-        if (clientId.isBlank() || clientSecret.isBlank()) throw InvalidInputException("Enter the Google client ID and secret.")
-        PoolCreator.checkPassphrase(passphrase)   // before opening Google, so a typo costs nothing
-        stage = Stage.Working("Waiting for you to sign in to Google in the browser…", cancellable = true)
-        val creds = signInWithBrowser(clientId, clientSecret)
-        stage = Stage.Working("Setting up your pool…")
-        val backend = DriveBackend.connect(creds, null, http)
-        val (accountId, email) = backend.whoami()
-        stage = Stage.Working("Locking your pool with your passphrase…")
-        val created = PoolCreator.create(backend, accountId, email, creds, backend.folderId, passphrase, device())
-        open(created.master, creds, backend, accountId, email)
-        vault.save(Saved(created.keyText, clientId, clientSecret, creds.refreshToken, accountId, email, backend.folderId))
-    }
 
     // ------------------------------------------------------------------ the pool
 
@@ -417,14 +466,6 @@ class AppModel(private val app: Application) {
                 refreshing = false
             }
         }
-    }
-
-    fun signOut() {
-        vault.clear()
-        pool = null; scan = null; tree = null; usage = null; editor = null; transfers.clear(); shared = emptyList()
-        emptyFolders.clear(); saveFolders()
-        message = null
-        stage = Stage.Setup
     }
 
     // ------------------------------------------------------------------ downloads
@@ -474,12 +515,10 @@ class AppModel(private val app: Application) {
     private val folderPrefs = app.getSharedPreferences("folders", android.content.Context.MODE_PRIVATE)
     private var editor: PoolEditor? = null
 
-    /** Folders with nothing in them yet. The drives only know folders through files, so we remember these. */
-    private val emptyFolders = linkedSetOf<List<String>>().apply {
-        folderPrefs.getStringSet("empty", emptySet())?.forEach { runCatching { Paths.split(it) }.getOrNull()?.let(::add) }
-    }
+    /** Folders with nothing in them yet. The drives only know folders through files, so we remember these (per pool). */
+    private val emptyFolders = linkedSetOf<List<String>>()
 
-    private fun saveFolders() = folderPrefs.edit().putStringSet("empty", emptyFolders.map { Paths.join(it) }.toSet()).apply()
+    private fun saveFolders() = folderPrefs.edit().putStringSet(prefKey("empty", poolId), emptyFolders.map { Paths.join(it) }.toSet()).apply()
 
     private fun rebuildTree() {
         val p = pool ?: return
@@ -667,7 +706,7 @@ class AppModel(private val app: Application) {
     // ------------------------------------------------------------------ accounts and this device
 
     /** Accounts paused on this phone: nothing new is stored there. Reading still works. */
-    var paused by mutableStateOf<Set<String>>(app.getSharedPreferences("folders", android.content.Context.MODE_PRIVATE).getStringSet("paused", emptySet()) ?: emptySet())
+    var paused by mutableStateOf<Set<String>>(emptySet())
         private set
 
     /** What the account screen is doing right now ("Waiting for you to sign in…"), or null. */
@@ -676,7 +715,7 @@ class AppModel(private val app: Application) {
 
     fun setPaused(id: String, pause: Boolean) {
         paused = if (pause) paused + id else paused - id
-        folderPrefs.edit().putStringSet("paused", paused).apply()
+        folderPrefs.edit().putStringSet(prefKey("paused", poolId), paused).apply()
     }
 
     private fun device(): DeviceInfo {
@@ -703,6 +742,8 @@ class AppModel(private val app: Application) {
         val writable = p.accounts.filter { it.label !in r.unreachable }
         val result = ManifestSync.reconcile(p.master, writable, r.manifests, device(), changes)
         pool = p.copy(devices = deviceList(result))
+        // An account added later gets the passphrase slot too, so it can open the pool elsewhere.
+        runCatching { KeySlot.replicate(p.master, writable) }
         return result
     }
 
@@ -712,7 +753,7 @@ class AppModel(private val app: Application) {
      */
     fun addAccount() {
         val p = pool ?: return
-        val saved = vault.load() ?: return
+        val saved = pools.current?.saved ?: return
         if (accountWork != null) return
         message = null
         cancelSignIn.set(false)
@@ -749,8 +790,8 @@ class AppModel(private val app: Application) {
      */
     fun disconnectAccount(id: String) {
         val p = pool ?: return
-        if (id == vault.load()?.accountId) {
-            message = "This phone opens your pool through that account, so it can't be disconnected here. Disconnect it from a computer, or sign out of this phone first."
+        if (id == pools.current?.saved?.accountId) {
+            message = "This phone opens your pool through that account, so it can't be disconnected here. Disconnect it from a computer, or remove this pool from this phone first."
             return
         }
         if (accountWork != null) return
@@ -776,13 +817,7 @@ class AppModel(private val app: Application) {
         }
     }
 
-    /** The pairing code for another device. Only built when the person asks to see it. */
-    fun pairingCode(): String? {
-        val saved = vault.load() ?: return null
-        return Codes.pairingCode(Codes.masterOf(saved.keyText), saved.clientId to saved.clientSecret)
-    }
-
-    fun keyFingerprint(): String? = vault.load()?.let { Codes.fingerprint(Codes.masterOf(it.keyText)) }
+    fun keyFingerprint(): String? = pool?.let { Codes.fingerprint(it.master) }
 
     private fun change(text: String, block: (PoolEditor, FileTree) -> Unit) {
         val p = pool ?: return
@@ -798,4 +833,6 @@ class AppModel(private val app: Application) {
             }
         }
     }
+
+    private companion object { const val MAX_ALIAS = 60 }
 }

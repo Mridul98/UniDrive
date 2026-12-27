@@ -45,7 +45,7 @@ object PoolCreator {
                 throw InvalidInputException("That passphrase already opens a pool on $label. Choose a different one for the new pool.")
             }
         } else if (backend.listObjects(mapOf("ud_kind" to "manifest")).any()) {
-            throw InvalidInputException("$label already has a UniDrive pool. Go back and open it with your passphrase or a pairing code instead of creating a new one.")
+            throw InvalidInputException("$label already has a UniDrive pool. Go back and open it with your passphrase instead of creating a new one.")
         }
         val master = ByteArray(32).also(random::nextBytes)
         val keyText = Codes.keyText(master)
