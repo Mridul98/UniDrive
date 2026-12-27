@@ -16,6 +16,11 @@ on:
         type: string
         required: false
         default: ""
+    secrets:
+      UNIDRIVE_GOOGLE_CLIENT_ID:
+        required: false
+      UNIDRIVE_GOOGLE_CLIENT_SECRET:
+        required: false
 
 permissions:
   contents: write
@@ -45,6 +50,13 @@ jobs:
       - name: Check the engine was built
         run: if (-not (Test-Path dist-server/unidrive-server.exe)) { throw "unidrive-server.exe is missing" }
         shell: pwsh
+
+      - name: Add the built-in Google sign-in client
+        env:
+          UNIDRIVE_GOOGLE_CLIENT_ID: ${{ secrets.UNIDRIVE_GOOGLE_CLIENT_ID }}
+          UNIDRIVE_GOOGLE_CLIENT_SECRET: ${{ secrets.UNIDRIVE_GOOGLE_CLIENT_SECRET }}
+        # A release must have it; a manual test build may go without.
+        run: uv run python scripts/write_client.py ${{ inputs.release_tag != '' && '--required' || '' }}
 
       - name: Build the installer
         working-directory: desktop

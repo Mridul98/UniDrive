@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline'
 import { app } from 'electron'
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { engineEnv } from './pools'
+import { baseHome, engineEnv } from './pools'
 
 export type BackendState = 'starting' | 'ready' | 'crashed' | 'stopped'
 
@@ -99,9 +99,13 @@ export class BackendManager {
     return { cmd: 'uv', args: ['run', 'unidrive'] }
   }
 
-  /** Point the engine at the Google sign-in client shipped with the app, if there is one. */
+  /**
+   * Point the engine at the Google sign-in client: one added on this computer (kept in the
+   * first pool's folder, so every pool here uses it), else the one shipped with the app.
+   */
   private clientEnv(): Record<string, string> {
     const candidates = [
+      join(baseHome(), 'client_secret.json'),
       join(process.resourcesPath ?? '', 'client_secret.json'),
       join(app.getAppPath(), 'resources', 'client_secret.json')
     ]
