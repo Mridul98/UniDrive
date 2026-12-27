@@ -68,6 +68,7 @@ jobs:
     uses: ./.github/workflows/windows-installer.yml
     with:
       release_tag: ${{ needs.prepare.outputs.tag }}
+    secrets: inherit
 
   macos:
     needs: prepare
@@ -75,6 +76,7 @@ jobs:
     uses: ./.github/workflows/mac-installer.yml
     with:
       release_tag: ${{ needs.prepare.outputs.tag }}
+    secrets: inherit
 
   android:
     needs: prepare
