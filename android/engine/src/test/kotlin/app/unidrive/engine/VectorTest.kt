@@ -149,34 +149,17 @@ class CodesTest {
     private val keyText = str(v, "key_text")
 
     @Test
-    fun `generates the same codes as Python`() {
+    fun `reads the key text and fingerprints it like Python`() {
         val master = Codes.masterOf(keyText)
-        assertEquals(str(v, "ud1"), Codes.pairingCode(master))
-        assertEquals(str(v, "ud2"), Codes.pairingCode(master, str(v, "client_id") to str(v, "client_secret")))
+        assertEquals(keyText, Codes.keyText(master))
         assertEquals(str(v, "key_fingerprint"), Codes.fingerprint(master))
     }
 
     @Test
-    fun `parses both kinds, ignoring case and spaces`() {
-        val p1 = Codes.parse(str(v, "ud1").lowercase().replace("-", "- "))
-        assertEquals(keyText, p1.keyText)
-        assertNull(p1.clientId)
-        val p2 = Codes.parse(" " + str(v, "ud2") + " ")
-        assertEquals(keyText, p2.keyText)
-        assertEquals(str(v, "client_id"), p2.clientId)
-        assertEquals(str(v, "client_secret"), p2.clientSecret)
-        assertEquals(keyText, Codes.parse(keyText).keyText)
-    }
-
-    @Test
-    fun `rejects typos, truncation and junk`() {
-        val ud2 = str(v, "ud2")
-        val typo = ud2.substring(0, 20) + (if (ud2[20] == 'A') 'B' else 'A') + ud2.substring(21)
-        assertFailsWith<InvalidInputException> { Codes.parse(typo) }
-        assertFailsWith<InvalidInputException> { Codes.parse(ud2.dropLast(8)) }
-        assertFailsWith<InvalidInputException> { Codes.parse("hello") }
-        assertFailsWith<InvalidInputException> { Codes.parse("UD1-ABCD-EFGH") }
-        assertFailsWith<InvalidInputException> { Codes.parse("") }
+    fun `rejects a key that is not 32 bytes of base64`() {
+        assertFailsWith<InvalidInputException> { Codes.masterOf("hello") }
+        assertFailsWith<InvalidInputException> { Codes.masterOf("") }
+        assertFailsWith<InvalidInputException> { Codes.masterOf("!!!not base64!!!") }
     }
 }
 
@@ -208,42 +191,6 @@ class ManifestTest {
         val out = ByteArrayOutputStream()
         Crypto.encryptPiece(master, ByteArrayInputStream(plain.toByteArray()), plain.toByteArray().size.toLong(), out)
         assertFailsWith<UnsupportedFormatException> { Manifest.open(out.toByteArray(), master) }
-    }
-}
-
-class DevicePairingTest {
-    private val v = Vectors.load("device_pairing.json")
-    private val rid = str(v, "request_id")
-
-    @Test
-    fun `keys, code and sealed response match Python`() {
-        val newPriv = Vectors.hex(str(v, "new_computer_private"))
-        val ephPriv = Vectors.hex(str(v, "approver_ephemeral_private"))
-        val newPub = DevicePairing.publicKey(newPriv)
-        assertEquals(str(v, "new_computer_public"), Vectors.toHex(newPub))
-        assertEquals(str(v, "approver_ephemeral_public"), Vectors.toHex(DevicePairing.publicKey(ephPriv)))
-        assertEquals(str(v, "verification_code"), DevicePairing.verificationCode(newPub))
-
-        val nonce = Vectors.hex(str(v, "nonce"))
-        val sealed = DevicePairing.seal(rid, newPub, ephPriv, nonce, str(v, "plaintext_code"))
-        assertEquals(str(v, "ciphertext"), Vectors.toHex(sealed))
-        assertEquals(
-            str(v, "plaintext_code"),
-            DevicePairing.open(rid, newPriv, Vectors.hex(str(v, "approver_ephemeral_public")), nonce, Vectors.hex(str(v, "ciphertext"))),
-        )
-    }
-
-    @Test
-    fun `a different request id or tampering fails`() {
-        val newPriv = Vectors.hex(str(v, "new_computer_private"))
-        val epk = Vectors.hex(str(v, "approver_ephemeral_public"))
-        val nonce = Vectors.hex(str(v, "nonce"))
-        val ct = Vectors.hex(str(v, "ciphertext"))
-        assertFailsWith<IntegrityException> { DevicePairing.open("f".repeat(32), newPriv, epk, nonce, ct) }
-        assertFailsWith<InvalidInputException> { DevicePairing.open("nope", newPriv, epk, nonce, ct) }
-        assertFailsWith<IntegrityException> {
-            DevicePairing.open(rid, newPriv, epk, nonce, ct.copyOf().also { it[0] = (it[0].toInt() xor 1).toByte() })
-        }
     }
 }
 

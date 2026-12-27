@@ -28,6 +28,7 @@ def keychain(monkeypatch):
     monkeypatch.delenv("UNIDRIVE_MASTER_KEY")
     monkeypatch.setattr(secrets.keyring, "get_password", lambda s, k: store.get((s, k)))
     monkeypatch.setattr(secrets.keyring, "set_password", lambda s, k, v: store.update({(s, k): v}))
+    monkeypatch.setattr(secrets.keyring, "delete_password", lambda s, k: store.pop((s, k)))
 
     def use(key):
         store[("unidrive", "token-encryption-key")] = key
@@ -112,8 +113,63 @@ def test_removing_the_passphrase(computers):
     a, b, use, key_a, key_b = computers
     use(key_a)
     a.set_passphrase(GOOD)
-    assert a.remove_passphrase() == 1
+    assert keyslot.remove(a) == 1
     assert a.passphrase_status() == {"set": False, "found": 0}
+
+
+def test_pool_state_tells_the_app_what_to_ask_for(computers):
+    a, b, use, key_a, key_b = computers
+    use(key_a)
+    assert a.pool_state() == {"accounts": 1, "passphrase_set": False, "slots_found": 0,
+                              "has_files": False}          # new pool: choose a passphrase
+    a.put("/f.txt", io.BytesIO(b"secret"), 6)
+    assert a.pool_state()["has_files"]                     # files but no passphrase: must set one
+    a.set_passphrase(GOOD)
+    assert a.pool_state()["passphrase_set"]
+    use(key_b)
+    s = b.pool_state()
+    assert (s["passphrase_set"], s["slots_found"]) == (False, 1)   # existing pool: unlock
+
+
+def test_forgetting_a_pool_on_this_device_keeps_it_on_the_drives(computers):
+    a, b, use, key_a, key_b = computers
+    use(key_a)
+    a.put("/f.txt", io.BytesIO(b"secret"), 6)
+    a.set_passphrase(GOOD)
+    a.forget_here()
+    assert not (a.settings.home / "catalog.db").exists()
+    assert secrets.keyring.get_password("unidrive", "token-encryption-key") is None
+    use(key_b)
+    b.unlock_with_passphrase(GOOD)                         # still opens elsewhere
+    assert secrets.export_key() == key_a
+
+
+def test_start_over_only_before_the_pool_is_open(computers):
+    from unidrive.errors import UniDriveError
+    a, b, use, key_a, key_b = computers
+    use(key_a)
+    a.put("/f.txt", io.BytesIO(b"secret"), 6)
+    a.set_passphrase(GOOD)
+    with pytest.raises(UniDriveError, match="already open"):  # A has the pool open
+        a.start_over()
+    assert (a.settings.home / "catalog.db").exists()
+
+    use(key_b)                                             # B: signed in, passphrase not typed
+    b.start_over()
+    assert not (b.settings.home / "catalog.db").exists()
+    assert secrets.keyring.get_password("unidrive", "token-encryption-key") is None
+    use(key_a)
+    assert a.passphrase_status()["found"] == 1             # nothing in the drives changed
+
+
+def test_each_pool_on_a_device_has_its_own_keychain_entry(monkeypatch):
+    monkeypatch.delenv("UNIDRIVE_POOL_ID", raising=False)
+    assert secrets.key_name() == "token-encryption-key"
+    monkeypatch.setenv("UNIDRIVE_POOL_ID", "familyphotos")
+    assert secrets.key_name() == "token-encryption-key:familyphotos"
+    monkeypatch.setenv("UNIDRIVE_POOL_ID", "../evil")
+    with pytest.raises(ConfigError):
+        secrets.key_name()
 
 
 def test_a_planted_slot_with_extreme_settings_is_ignored_not_run():

@@ -1,12 +1,12 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { StoreProvider, useStore, type ViewId } from './store'
-import { Icon, Logo, Modal, PartsMeter, Spinner } from './ui'
+import { Icon, Logo, PartsMeter, Spinner } from './ui'
 import { Mark, acctColor } from './brand'
 import { FilesView } from './views/FilesView'
 import { StorageView } from './views/StorageView'
 import { AccountsView } from './views/AccountsView'
 import { SettingsView } from './views/SettingsView'
-import { ShowCodeModal } from './views/SettingsView'
+import { Onboard, type PoolState } from './views/Onboard'
 import { fmtBytes } from './util'
 
 const NAV: { id: ViewId; label: string; icon: string }[] = [
@@ -15,6 +15,41 @@ const NAV: { id: ViewId; label: string; icon: string }[] = [
   { id: 'accounts', label: 'Accounts', icon: 'people' },
   { id: 'settings', label: 'Settings', icon: 'gear' }
 ]
+
+/** The open pool's name; click to switch to another pool or add one (native menu). */
+function PoolSwitcher(): ReactNode {
+  const { toast, backend } = useStore()
+  const [pools, setPools] = useState<{ id: string; alias: string; active: boolean }[]>([])
+
+  useEffect(() => {
+    void window.ud.pools.list().then((r) => setPools(r.pools))
+  }, [backend.state])
+
+  const current = pools.find((p) => p.active)
+  const open = async (): Promise<void> => {
+    const picked = await window.ud.contextMenu([
+      ...pools.map((p) => ({ id: `pool:${p.id}`, label: p.alias, checked: p.active })),
+      { id: 'sep', type: 'separator' as const },
+      { id: 'add', label: 'Add another pool…' }
+    ])
+    if (!picked) return
+    try {
+      if (picked === 'add') await window.ud.pools.add()
+      else if (picked.startsWith('pool:') && picked.slice(5) !== current?.id) {
+        await window.ud.pools.switchTo(picked.slice(5))
+      }
+    } catch (e) {
+      toast(e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : 'Could not switch pools.', true)
+    }
+  }
+
+  return (
+    <button className="pool-switch" onClick={() => void open()} title="Switch pool" aria-label={`Pool: ${current?.alias ?? ''}. Switch pool`}>
+      <b>{current?.alias ?? 'Pool'}</b>
+      <Icon name="chevronDown" size={14} />
+    </button>
+  )
+}
 
 function Sidebar(): ReactNode {
   const { view, go, usage, backend } = useStore()
@@ -40,8 +75,8 @@ function Sidebar(): ReactNode {
       <div className="side-foot">
         {usage && (
           <div className="side-pool">
+            <PoolSwitcher />
             <div className="side-pool-head">
-              <b>Pool</b>
               <span>
                 {usage.pool.total === null
                   ? 'Unlimited'
@@ -63,7 +98,12 @@ function Sidebar(): ReactNode {
             </div>
           </div>
         )}
-        {!usage && <div className={`engine-dot ${backend.state}`} title={`Engine: ${backend.state}`} />}
+        {!usage && (
+          <div className="side-pool">
+            <PoolSwitcher />
+            <div className={`engine-dot ${backend.state}`} title={`Engine: ${backend.state}`} />
+          </div>
+        )}
       </div>
     </aside>
   )
@@ -187,125 +227,7 @@ function UploadQueue(): ReactNode {
   )
 }
 
-/** A new computer is asking to join: show who, and let the person approve with its code. */
-function PairingRequests(): ReactNode {
-  const { api, toast } = useStore()
-  const [pending, setPending] = useState<{ id: string; name: string }[]>([])
-  const [open, setOpen] = useState(false)
-  const [code, setCode] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (!api) return
-    let live = true
-    const poll = async (): Promise<void> => {
-      if (document.hidden) return
-      try {
-        const r = await api.pairingRequests()
-        if (live) setPending(r.requests)
-      } catch {
-        /* pairing is optional; stay quiet */
-      }
-    }
-    void poll()
-    const timer = window.setInterval(() => void poll(), 15000)
-    return () => {
-      live = false
-      window.clearInterval(timer)
-    }
-  }, [api])
-
-  const req = pending[0]
-  if (!req || !api) return null
-
-  const close = (): void => {
-    setOpen(false)
-    setCode('')
-    setError(null)
-  }
-
-  return (
-    <>
-      <div className="job-banner warn">
-        <Icon name="laptop" size={18} />
-        <span className="job-text">“{req.name}” wants to join your UniDrive.</span>
-        <button className="btn primary" onClick={() => setOpen(true)}>
-          Review
-        </button>
-      </div>
-      {open && (
-        <Modal
-          title="Let this computer in?"
-          onClose={close}
-          footer={
-            <>
-              <button
-                className="btn"
-                disabled={busy}
-                onClick={async () => {
-                  setBusy(true)
-                  try {
-                    await api.pairingDeny(req.id)
-                    setPending((p) => p.filter((x) => x.id !== req.id))
-                    close()
-                  } finally {
-                    setBusy(false)
-                  }
-                }}
-              >
-                Deny
-              </button>
-              <button
-                className="btn primary"
-                disabled={busy || code.trim().length < 8}
-                onClick={async () => {
-                  setBusy(true)
-                  setError(null)
-                  try {
-                    await api.pairingApprove(req.id, code.trim())
-                    setPending((p) => p.filter((x) => x.id !== req.id))
-                    toast(`“${req.name}” can now open your files.`)
-                    close()
-                  } catch (e) {
-                    setError(e instanceof Error ? e.message : 'Could not approve.')
-                  } finally {
-                    setBusy(false)
-                  }
-                }}
-              >
-                Approve
-              </button>
-            </>
-          }
-        >
-          <p>
-            <b>{req.name}</b> asked to open your files. Only approve it if you started this on
-            that computer just now.
-          </p>
-          <p>Type the code shown on that computer's screen:</p>
-          <input
-            className="text-input pair-input"
-            autoFocus
-            autoComplete="off"
-            spellCheck={false}
-            maxLength={20}
-            placeholder="ABCD-EFGH"
-            value={code}
-            onChange={(e) => setCode(e.target.value)}
-          />
-          {error && (
-            <div className="view-error">
-              <Icon name="warning" size={18} /> {error}
-            </div>
-          )}
-        </Modal>
-      )}
-    </>
-  )
-}
-
-/** Reminds people to keep a copy of the key: without it a lost computer means lost files. */
+/** A newer release is out: say so, with what changed. */
 function UpdateBanner(): ReactNode {
   const { update, dismissUpdate } = useStore()
   const [open, setOpen] = useState(false)
@@ -354,48 +276,6 @@ function UpdateBanner(): ReactNode {
   )
 }
 
-function BackupNudge(): ReactNode {
-  const { api, usage, go } = useStore()
-  const [needed, setNeeded] = useState(false)
-  const [open, setOpen] = useState(false)
-
-  useEffect(() => {
-    if (!api) return
-    void api
-      .keyBackup()
-      .then((r) => setNeeded(!r.confirmed && r.has_files))
-      .catch(() => undefined)
-  }, [api, usage?.files])
-
-  if (!needed) return null
-  return (
-    <>
-      <div className="job-banner warn">
-        <Icon name="key" size={18} />
-        <span className="job-text">
-          Set a passphrase, or save your recovery code. If you lose every computer, one of them
-          is the only way to open your files.
-        </span>
-        <button className="btn primary" onClick={() => go('settings')}>
-          Set passphrase
-        </button>
-        <button className="btn" onClick={() => setOpen(true)}>
-          Show code
-        </button>
-      </div>
-      {open && (
-        <ShowCodeModal
-          backup
-          onClose={() => {
-            setOpen(false)
-            void api?.keyBackup().then((r) => setNeeded(!r.confirmed && r.has_files))
-          }}
-        />
-      )}
-    </>
-  )
-}
-
 function Splash(): ReactNode {
   const { backend, restartBackend } = useStore()
   return (
@@ -428,13 +308,37 @@ function Splash(): ReactNode {
 }
 
 function Shell(): ReactNode {
-  const { view, backend } = useStore()
-  if (backend.state !== 'ready') {
+  const { view, backend, api } = useStore()
+  const [pool, setPool] = useState<PoolState | null>(null)
+
+  const loadPool = useCallback(() => {
+    if (!api) {
+      setPool(null)
+      return
+    }
+    void api
+      .poolState()
+      .then(setPool)
+      .catch(() => setPool({ accounts: 1, passphrase_set: true, slots_found: 0, has_files: false }))
+  }, [api])
+  useEffect(loadPool, [loadPool])
+
+  if (backend.state !== 'ready' || (api && !pool)) {
     return (
       <div className="app">
         <Sidebar />
         <main className="content">
           <Splash />
+        </main>
+        <Toasts />
+      </div>
+    )
+  }
+  if (pool && (pool.accounts === 0 || !pool.passphrase_set)) {
+    return (
+      <div className="app solo">
+        <main className="content">
+          <Onboard state={pool} onDone={loadPool} />
         </main>
         <Toasts />
       </div>
@@ -446,8 +350,6 @@ function Shell(): ReactNode {
       <main className="content">
         <JobBanner />
         <UpdateBanner />
-        <PairingRequests />
-        <BackupNudge />
         {view === 'files' && <FilesView />}
         {view === 'storage' && <StorageView />}
         {view === 'accounts' && <AccountsView />}

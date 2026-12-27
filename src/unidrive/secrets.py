@@ -17,6 +17,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import threading
 from dataclasses import dataclass
 
@@ -29,6 +30,19 @@ from .errors import ConfigError, KeyConflict
 _SERVICE = "unidrive"
 _KEY_NAME = "token-encryption-key"
 ENV_VAR = "UNIDRIVE_MASTER_KEY"
+POOL_VAR = "UNIDRIVE_POOL_ID"   # set by the desktop app when this device has several pools
+_POOL_ID = re.compile(r"[a-z0-9]{8,32}")
+
+
+def key_name() -> str:
+    """The keychain entry for this pool's key. Each pool on a device has its own entry; the
+    first (and older installs) use the plain name, so nothing moves on upgrade."""
+    pool = os.environ.get(POOL_VAR, "")
+    if not pool:
+        return _KEY_NAME
+    if not _POOL_ID.fullmatch(pool):
+        raise ConfigError(f"{POOL_VAR} must be 8-32 lowercase letters or digits.")
+    return f"{_KEY_NAME}:{pool}"
 
 _lock = threading.Lock()
 _keychain_key: str | None = None
@@ -51,10 +65,10 @@ def _key_string() -> str:
     with _lock:
         if _keychain_key is None:
             try:
-                key = keyring.get_password(_SERVICE, _KEY_NAME)
+                key = keyring.get_password(_SERVICE, key_name())
                 if key is None:
                     key = generate_key()
-                    keyring.set_password(_SERVICE, _KEY_NAME, key)
+                    keyring.set_password(_SERVICE, key_name(), key)
             except KeyringError as exc:
                 # Refuse to fall back to plaintext storage.
                 raise ConfigError(
@@ -77,7 +91,7 @@ class Pairing:
 
 
 def export_key() -> str:
-    """The master key as text, for moving to another computer. Handle with care."""
+    """The master key as text, for locking into a key slot. Handle with care."""
     return _key_string()
 
 
@@ -89,16 +103,6 @@ def _group(raw: bytes) -> str:
 def _ungroup(body: str) -> bytes:
     body = body.replace("-", "").upper()
     return base64.b32decode(body + "=" * (-len(body) % 8))
-
-
-def pairing_code(client: tuple[str, str] | None = None) -> str:
-    """The master key (and optionally the Google sign-in client) as a code to enter on
-    another computer. With a client: UD2-… (checksummed, because it is long)."""
-    raw = base64.urlsafe_b64decode(_key_string().encode("ascii"))
-    if client is None:
-        return _PAIR_PREFIX + _group(raw)
-    body = raw + json.dumps({"i": client[0], "s": client[1]}, separators=(",", ":")).encode()
-    return _PAIR_PREFIX_V2 + _group(body + hashlib.sha256(body).digest()[:4])
 
 
 def parse_pairing(code: str) -> Pairing:
@@ -141,15 +145,30 @@ def import_key(key: str, replace: bool = False) -> None:
     global _keychain_key
     with _lock:
         try:
-            current = keyring.get_password(_SERVICE, _KEY_NAME)
+            current = keyring.get_password(_SERVICE, key_name())
             if current is not None and current != key and not replace:
                 raise KeyConflict(
                     "This computer already stores files under a different key. Replacing the "
                     "key makes those files unreadable here. Re-run with --replace to continue.")
-            keyring.set_password(_SERVICE, _KEY_NAME, key)
+            keyring.set_password(_SERVICE, key_name(), key)
         except KeyringError as exc:
             raise ConfigError("No OS keychain is available to store the key.") from exc
         _keychain_key = key
+
+
+def forget_key() -> None:
+    """Remove this pool's key from the keychain (forgetting the pool on this device only).
+    The pool stays in Google Drive and opens again with its passphrase."""
+    global _keychain_key
+    if os.environ.get(ENV_VAR):
+        return  # the key isn't in the keychain here; never touch an entry we didn't use
+    with _lock:
+        try:
+            if keyring.get_password(_SERVICE, key_name()) is not None:
+                keyring.delete_password(_SERVICE, key_name())
+        except KeyringError as exc:
+            raise ConfigError("Couldn't remove the key from the keychain.") from exc
+        _keychain_key = None
 
 
 def master_key() -> bytes:

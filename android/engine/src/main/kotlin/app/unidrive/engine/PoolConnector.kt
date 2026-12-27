@@ -42,7 +42,7 @@ object PoolConnector {
             throw NotFoundException("No UniDrive pool was found on this Google account. If this is your first time, go back and choose \"Create a new pool\". If your pool is on a computer, open UniDrive there and press Refresh, then try again.")
         }
         val mine = refs.filter { it.properties["ud_kfp"] == fp }.maxByOrNull { it.created }
-            ?: throw IntegrityException("This account's pool was set up with a different key. Check the pairing code or passphrase.")
+            ?: throw IntegrityException("This account's pool was set up with a different key. Check the passphrase.")
         progress("Reading the pool's account list…")
         val manifest = Manifest.open(fetch(first, mine.remoteId, Manifest.MAX_BYTES + 4096), master)
 

@@ -104,26 +104,6 @@ export class Api {
     return this.req<Job>('POST', '/api/locations', { path, account_ids: accountIds })
   }
 
-  /** The pairing code that lets another of your computers read your files. Keep it private. */
-  pairingCode(): Promise<{ code: string }> {
-    return this.req<{ code: string }>('GET', '/api/pairing/code')
-  }
-
-  pairingImport(
-    code: string,
-    replace = false
-  ): Promise<{ ok: boolean; client_installed: boolean }> {
-    return this.req<{ ok: boolean; client_installed: boolean }>('POST', '/api/pairing/import', { code, replace })
-  }
-
-  keyBackup(): Promise<{ confirmed: boolean; has_files: boolean }> {
-    return this.req('GET', '/api/pairing/backup')
-  }
-
-  confirmKeyBackup(): Promise<{ ok: boolean }> {
-    return this.req<{ ok: boolean }>('POST', '/api/pairing/backup/confirm', {})
-  }
-
   devices(): Promise<{
     devices: { id: string; name: string; platform: string; added_at: number; last_seen: number; this: boolean }[]
     enabled: boolean
@@ -143,34 +123,9 @@ export class Api {
     return this.req('POST', '/api/passphrase/unlock', { passphrase })
   }
 
-  removePassphrase(): Promise<{ ok: boolean; removed: number }> {
-    return this.req('POST', '/api/passphrase/remove', {})
-  }
-
-  /** New computer: ask your other computer to let this one in. */
-  pairingJoin(): Promise<{ id: string; code: string }> {
-    return this.req<{ id: string; code: string }>('POST', '/api/pairing/join', {})
-  }
-
-  pairingJoinStatus(replace = false): Promise<{ status: 'waiting' | 'approved' | 'expired' | 'none' }> {
-    return this.req('GET', '/api/pairing/join/status?replace=' + (replace ? 'true' : 'false'))
-  }
-
-  pairingJoinCancel(): Promise<{ ok: boolean }> {
-    return this.req<{ ok: boolean }>('POST', '/api/pairing/join/cancel', {})
-  }
-
-  /** Computers waiting to be let in (shown on a computer that already has the key). */
-  pairingRequests(): Promise<{ requests: { id: string; name: string }[] }> {
-    return this.req('GET', '/api/pairing/requests')
-  }
-
-  pairingApprove(id: string, code: string): Promise<{ ok: boolean }> {
-    return this.req<{ ok: boolean }>('POST', '/api/pairing/approve', { id, code })
-  }
-
-  pairingDeny(id: string): Promise<{ ok: boolean }> {
-    return this.req<{ ok: boolean }>('POST', '/api/pairing/deny', { id })
+  /** What to ask for: create a pool, unlock one, or set a missing passphrase. */
+  poolState(): Promise<{ accounts: number; passphrase_set: boolean; slots_found: number; has_files: boolean }> {
+    return this.req('GET', '/api/pool/state')
   }
 
   /** Pick up changes made from other computers (new, renamed, moved, deleted files). */

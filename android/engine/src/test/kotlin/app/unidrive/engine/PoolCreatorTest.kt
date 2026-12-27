@@ -31,6 +31,21 @@ class PoolCreatorTest {
         assertNull(PoolConnector.unlockWithPassphrase(b, "a different passphrase entirely"))
     }
 
+    @Test fun `an account added later gets the passphrase slot, so it can open the pool too`() {
+        val first = MemoryBackend("first")
+        val added = MemoryBackend("added")
+        val made = create(first)
+        val accounts = listOf(PoolAccount("P1", "me@x.com", first), PoolAccount("P2", "two@x.com", added))
+        assertNull(PoolConnector.unlockWithPassphrase(added, pass))      // the bug: nothing to open
+        assertEquals(1, KeySlot.replicate(made.master, accounts))
+        assertEquals(made.keyText, PoolConnector.unlockWithPassphrase(added, pass))
+        assertEquals(0, KeySlot.replicate(made.master, accounts))       // already everywhere
+        // Another pool's key never gets this pool's slot copied for it.
+        val other = MemoryBackend("other")
+        assertEquals(0, KeySlot.replicate(ByteArray(32) { 7 }, listOf(PoolAccount("P1", "me@x.com", first), PoolAccount("P3", "x", other))))
+        assertTrue(other.objects.isEmpty())
+    }
+
     @Test fun `what is stored is the manifest and one passphrase slot, never the key`() {
         val b = MemoryBackend()
         val made = create(b)

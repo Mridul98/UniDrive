@@ -8,8 +8,8 @@ unlocks it with the passphrase. Changing the passphrase only replaces the slot.
 Because the slot sits in your Drive, anyone who gets into a Google account can try guessing
 the passphrase offline. That is why the passphrase must be long, the derivation is
 deliberately slow and memory-hungry, and slot settings read back from a drive are checked
-before use (a planted slot can't make this computer burn memory). Without the passphrase
-the other ways in (approval from another computer, a saved pairing code) still work.
+before use (a planted slot can't make this computer burn memory). The passphrase is the
+only way to open a pool on a new device: there are no pairing or recovery codes.
 """
 
 from __future__ import annotations
@@ -163,7 +163,6 @@ def set_passphrase(drive, passphrase: str) -> int:
     drive.settings.ensure_home()
     _flag(drive).write_text("set\n")
     os.chmod(_flag(drive), 0o600)
-    drive.confirm_key_backup()  # a passphrase counts as a backup of the key
     _failures["count"] = 0
     return written
 
@@ -185,14 +184,14 @@ def unlock(drive, passphrase: str) -> None:
         key = open_slot(raw, passphrase) if raw is not None else None
         if key is not None:
             _failures["count"] = 0
-            drive.apply_pairing(key, replace=not drive.has_stored_files())
+            drive.adopt_key(key, replace=not drive.has_stored_files())
             return
     _failures["count"] += 1
     raise ConfigError("That passphrase didn't work. Check it and try again.")
 
 
 def remove(drive) -> int:
-    """Delete the slots (the passphrase stops working). Other ways in are unaffected."""
+    """Delete the slots: the passphrase stops working on new devices."""
     removed = 0
     for aid, obj in list(_slots(drive)):
         try:

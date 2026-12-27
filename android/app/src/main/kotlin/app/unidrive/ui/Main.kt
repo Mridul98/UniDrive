@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -48,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -329,32 +331,72 @@ private fun AccountCard(model: AppModel, a: app.unidrive.engine.PoolAccount, ind
 
 @Composable
 private fun SettingsScreen(model: AppModel) {
-    var pairing by rememberSaveable { mutableStateOf(false) }
-    if (pairing) { PairScreen(model) { pairing = false }; return }
-    var confirmOut by remember { mutableStateOf(false) }
+    val current = model.currentPool
+    var confirmRemove by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf(false) }
+    var savingPhrase by remember { mutableStateOf(false) }
+    var shownPhrase by remember { mutableStateOf<String?>(null) }
+    var switching by remember { mutableStateOf(false) }
     var devicesOpen by rememberSaveable { mutableStateOf(false) }
     val devices = model.pool?.devices.orEmpty()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    if (switching) PoolsSheet(model) { switching = false }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp, 0.dp, 16.dp, 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         ScreenTitle("Settings", inset = 4.dp)
-        SectionLabel("Your key")
-        UniCard(PaddingValues(6.dp)) {
-            ListRow("Set up another device", subtitle = "Show a pairing code or QR code", leading = { RowIcon(R.drawable.ic_qr) }, onClick = { pairing = true }) {
-                Ic(R.drawable.ic_chevron, size = 18.dp, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            if (devices.isNotEmpty()) {
+        if (current != null) {
+            SectionLabel("This pool")
+            UniCard(PaddingValues(6.dp)) {
+                ListRow("Name", subtitle = current.alias + " · only on this phone", leading = { RowIcon(R.drawable.ic_rename) }, onClick = { renaming = true }, onClickLabel = "Rename this pool") {
+                    Ic(R.drawable.ic_chevron, size = 18.dp, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (current.passphrase != null) {
+                    var menu by remember { mutableStateOf(false) }
+                    ListRow("Passphrase", subtitle = "Saved on this phone", leading = { RowIcon(R.drawable.ic_key) }) {
+                        SmallButton({
+                            unlockWithScreenLock(context, "Show passphrase for ${current.alias}", onFail = { model.message = it }) {
+                                shownPhrase = model.savedPassphrase(current.id)
+                            }
+                        }) { Text("Show") }
+                        Box {
+                            IconButton({ menu = true }) { Ic(R.drawable.ic_more, description = "More passphrase actions", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            DropdownMenu(menu, { menu = false }) {
+                                DropdownMenuItem({ Text("Don't keep it on this phone") }, { menu = false; model.forgetPassphrase(current.id) })
+                            }
+                        }
+                    }
+                } else {
+                    ListRow(
+                        "Passphrase", subtitle = if (model.passphraseWork != null) model.passphraseWork else "Not saved on this phone",
+                        leading = { RowIcon(R.drawable.ic_key) },
+                    ) { if (model.passphraseWork == null) SmallButton({ savingPhrase = true }) { Text("Save") } else WorkingMark(28.dp) }
+                }
                 ListRow(
-                    "Devices using this pool", subtitle = "${devices.size} " + (if (devices.size == 1) "device" else "devices") + " · " + devices.map { it.name.ifEmpty { "Unnamed" } }.distinct().joinToString(", "),
-                    leading = { RowIcon(R.drawable.ic_laptop) }, onClick = { devicesOpen = !devicesOpen }, onClickLabel = if (devicesOpen) "Hide devices" else "Show devices",
+                    "Switch pool", subtitle = "${model.pools.pools.size} on this phone · add another",
+                    leading = { RowIcon(R.drawable.ic_people) }, onClick = { switching = true },
                 ) { Ic(R.drawable.ic_chevron, size = 18.dp, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
-                AnimatedVisibility(devicesOpen) {
-                    Column(Modifier.padding(start = 46.dp, bottom = 6.dp)) {
-                        devices.forEach { dv ->
-                            val phone = dv.platform.contains("android", true) || dv.platform.contains("ios", true)
-                            ListRow(dv.name.ifEmpty { "Unnamed" }, subtitle = dv.platform, leading = { RowIcon(if (phone) R.drawable.ic_phone else R.drawable.ic_laptop) })
+                if (devices.isNotEmpty()) {
+                    ListRow(
+                        "Devices using this pool", subtitle = "${devices.size} " + (if (devices.size == 1) "device" else "devices") + " · " + devices.map { it.name.ifEmpty { "Unnamed" } }.distinct().joinToString(", "),
+                        leading = { RowIcon(R.drawable.ic_laptop) }, onClick = { devicesOpen = !devicesOpen }, onClickLabel = if (devicesOpen) "Hide devices" else "Show devices",
+                    ) { Ic(R.drawable.ic_chevron, size = 18.dp, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    AnimatedVisibility(devicesOpen) {
+                        Column(Modifier.padding(start = 46.dp, bottom = 6.dp)) {
+                            devices.forEach { dv ->
+                                val phone = dv.platform.contains("android", true) || dv.platform.contains("ios", true)
+                                ListRow(dv.name.ifEmpty { "Unnamed" }, subtitle = dv.platform, leading = { RowIcon(if (phone) R.drawable.ic_phone else R.drawable.ic_laptop) })
+                            }
                         }
                     }
                 }
+                ListRow(
+                    "Remove this pool from this phone", subtitle = "Your files stay on your drives",
+                    titleColor = MaterialTheme.colorScheme.error, leading = { RowIcon(R.drawable.ic_logout, MaterialTheme.colorScheme.error) }, onClick = { confirmRemove = true },
+                )
             }
+            Text(
+                "To open this pool on another phone or computer, sign in with one of its Google accounts and enter its passphrase.",
+                Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         SectionLabel("This phone", Modifier.padding(top = 6.dp))
         UniCard(PaddingValues(6.dp)) {
@@ -362,92 +404,150 @@ private fun SettingsScreen(model: AppModel) {
                 Segmented(listOf(ThemeMode.System to "System", ThemeMode.Light to "Light", ThemeMode.Dark to "Dark"), model.theme, model::chooseTheme)
             }
             ListRow("About UniDrive", subtitle = "Version ${model.version} · Many Google drives. One key.", leading = { RowIcon(R.drawable.ic_info) })
-            ListRow(
-                "Sign out of this phone", subtitle = "Your files stay on your drives",
-                titleColor = MaterialTheme.colorScheme.error, leading = { RowIcon(R.drawable.ic_logout, MaterialTheme.colorScheme.error) }, onClick = { confirmOut = true },
-            )
+        }
+        model.keyFingerprint()?.let {
+            Row(Modifier.padding(horizontal = 4.dp)) {
+                Text("Key fingerprint", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(it, style = MaterialTheme.typography.bodySmall, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontWeight = FontWeight.Medium)
+            }
         }
         Text(
-            "Your key and Google sign-in are kept in this phone's secure storage.",
+            "Your keys, Google sign-ins and saved passphrases are kept in this phone's secure storage.",
             Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
-    if (confirmOut) AlertDialog(
-        onDismissRequest = { confirmOut = false },
-        title = { Text("Sign out of this phone?") },
-        text = { Text("This removes your key and sign-in from this phone only. Your files and your other devices are not affected.") },
-        confirmButton = { Button({ confirmOut = false; model.signOut() }, danger = true) { Text("Sign out") } },
-        dismissButton = { TextButton({ confirmOut = false }) { Text("Cancel") } },
+    if (current == null) return
+    if (renaming) NameDialog("Rename pool", "Name", current.alias, "Rename", { renaming = false }) { name ->
+        val problem = model.renamePool(current.id, name)
+        if (problem != null) model.message = problem
+        renaming = false
+    }
+    if (savingPhrase) SavePassphraseDialog(model, current.alias) { savingPhrase = false }
+    shownPhrase?.let { phrase ->
+        AlertDialog(
+            onDismissRequest = { shownPhrase = null },
+            title = { Text("Passphrase for ${current.alias}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(phrase, Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(14.dp),
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                    Note("Anyone who has it and gets into one of your Google accounts can open every file. Never send it in a chat or email.", Tone.Warn, R.drawable.ic_shield)
+                }
+            },
+            confirmButton = { TextButton({ shownPhrase = null }) { Text("Hide") } },
+        )
+    }
+    if (confirmRemove) AlertDialog(
+        onDismissRequest = { confirmRemove = false },
+        title = { Text("Remove ${current.alias} from this phone?") },
+        text = {
+            Text(
+                "This removes the pool's key, sign-in" + (if (current.passphrase != null) " and saved passphrase" else "") +
+                    " from this phone only. Your files and your other devices are not affected. To open it here again you'll need its passphrase.",
+            )
+        },
+        confirmButton = { Button({ confirmRemove = false; model.forgetPool(current.id) }, danger = true) { Text("Remove") } },
+        dismissButton = { TextButton({ confirmRemove = false }) { Text("Cancel") } },
     )
 }
 
-/** Shows this pool's pairing code (and its QR code) only when asked, with a plain warning. */
+/** Asks for the open pool's passphrase and keeps it once the drives confirm it opens this pool. */
 @Composable
-private fun PairScreen(model: AppModel, onBack: () -> Unit) {
-    androidx.activity.compose.BackHandler(onBack = onBack)
-    val context = androidx.compose.ui.platform.LocalContext.current
-    var code by remember { mutableStateOf<String?>(null) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        ScreenTitle("Set up another device", onBack = onBack)
-        Column(Modifier.padding(20.dp, 4.dp, 20.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text(
-                "On the other phone or computer, choose “I have a pairing code” and scan this, or paste the code.",
-                style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Box(
-                Modifier.align(Alignment.CenterHorizontally).clip(RoundedCornerShape(24.dp)).background(Color.White)
-                    .padding(18.dp).size(220.dp),
-                Alignment.Center,
-            ) {
-                val c = code
-                if (c == null) Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Ic(R.drawable.ic_lock, size = 36.dp, tint = Color(0xFF5B6475))
-                    Text("Hidden until you\nchoose to show it", textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall, color = Color(0xFF5B6475))
-                } else {
-                    QrCode(c, Modifier.fillMaxSize())
-                }
-            }
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surface).padding(16.dp, 6.dp, 6.dp, 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    code?.let { if (it.length > 22) it.take(20) + "…" else it } ?: "UD2-••••-••••",
-                    Modifier.weight(1f), fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, maxLines = 1,
+private fun SavePassphraseDialog(model: AppModel, alias: String, onDismiss: () -> Unit) {
+    var text by remember { mutableStateOf("") }
+    var problem by remember { mutableStateOf<String?>(null) }
+    val busy = model.passphraseWork != null
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("Save passphrase") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Enter the passphrase for $alias. UniDrive checks it with your drives, then keeps it locked in this phone's secure storage.")
+                androidx.compose.material3.OutlinedTextField(
+                    text, { text = it; problem = null }, label = { Text("Passphrase") }, singleLine = true,
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
+                    shape = RoundedCornerShape(14.dp),
                 )
-                TextButton({ code = if (code == null) model.pairingCode() else null }) { Text(if (code == null) "Show" else "Hide") }
-                if (code != null) TextButton({
-                    val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                    cm.setPrimaryClip(android.content.ClipData.newPlainText("UniDrive pairing code", code).apply {
-                        // Keeps the code out of the clipboard preview and history where Android allows it.
-                        description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
-                    })
-                }) { Text("Copy") }
+                problem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             }
-            model.keyFingerprint()?.let {
-                Row(Modifier.padding(horizontal = 4.dp)) {
-                    Text("Key fingerprint", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(it, style = MaterialTheme.typography.bodySmall, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontWeight = FontWeight.Medium)
-                }
+        },
+        confirmButton = {
+            Button({ model.rememberPassphrase(text) { p -> if (p == null) onDismiss() else problem = p } }, enabled = text.isNotBlank() && !busy) {
+                Text(if (busy) "Checking…" else "Save")
             }
-            Note("Anyone who has this code can open every file. Never send it in a chat or email, and don't post it anywhere.", Tone.Warn, R.drawable.ic_shield, title = "This code is a copy of your key")
+        },
+        dismissButton = { TextButton(onDismiss, enabled = !busy) { Text("Cancel") } },
+    )
+}
+
+/** The open pool's name as the Files title. Tapping it lists the other pools on this phone. */
+@Composable
+fun PoolTitle(model: AppModel, actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {}) {
+    var open by remember { mutableStateOf(false) }
+    if (open) PoolsSheet(model) { open = false }
+    Row(
+        Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, top = 12.dp, bottom = 4.dp).heightIn(min = 52.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.weight(1f)) {
+            Row(
+                Modifier.clip(RoundedCornerShape(14.dp)).clickable(onClickLabel = "Switch pool") { open = true }.padding(8.dp, 4.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(model.currentPool?.alias ?: "My drive", Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.headlineMedium)
+                Ic(R.drawable.ic_chevron, Modifier.rotate(90f), size = 20.dp, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        actions()
+    }
+}
+
+/** Every pool on this phone by its name, with the open one ticked, and a way to add another. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun PoolsSheet(model: AppModel, onDismiss: () -> Unit) {
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
+        Column(Modifier.padding(20.dp, 0.dp, 20.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Your pools", style = MaterialTheme.typography.titleLarge)
+            Text("Each pool has its own passphrase and Google accounts. Switching keeps every pool saved here.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 8.dp))
+            val active = model.currentPool?.id
+            model.pools.pools.forEach { p ->
+                ListRow(
+                    p.alias, subtitle = p.saved.label, leading = { Mark(size = 28.dp) },
+                    onClick = { onDismiss(); model.switchPool(p.id) }, onClickLabel = "Open ${p.alias}",
+                ) { if (p.id == active) Ic(R.drawable.ic_check, size = 20.dp, tint = MaterialTheme.colorScheme.primary, description = "Open now") }
+            }
+            HorizontalDivider(Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            ListRow(
+                "Add another pool", subtitle = "Sign in with Google, then enter its passphrase",
+                titleColor = MaterialTheme.colorScheme.primary, leading = { RowIcon(R.drawable.ic_add, MaterialTheme.colorScheme.primary) },
+                onClick = { onDismiss(); model.addPool() },
+            )
         }
     }
 }
 
-/** A QR code drawn from [text]. */
-@Composable
-private fun QrCode(text: String, modifier: Modifier = Modifier) {
-    val matrix = remember(text) {
-        runCatching {
-            com.google.zxing.qrcode.QRCodeWriter().encode(text, com.google.zxing.BarcodeFormat.QR_CODE, 0, 0, mapOf(com.google.zxing.EncodeHintType.MARGIN to 0, com.google.zxing.EncodeHintType.ERROR_CORRECTION to com.google.zxing.qrcode.decoder.ErrorCorrectionLevel.M))
-        }.getOrNull()
+/**
+ * Runs [onOk] after the person proves it's them with the phone's screen lock (fingerprint, face,
+ * PIN, pattern or password). With no screen lock set, it refuses and says why.
+ */
+private fun unlockWithScreenLock(context: android.content.Context, title: String, onFail: (String) -> Unit, onOk: () -> Unit) {
+    val activity = generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }
+        .filterIsInstance<androidx.fragment.app.FragmentActivity>().firstOrNull() ?: return onFail("Couldn't ask for your screen lock here.")
+    val allowed = androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK or androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+    if (androidx.biometric.BiometricManager.from(activity).canAuthenticate(allowed) != androidx.biometric.BiometricManager.BIOMETRIC_SUCCESS) {
+        return onFail("Set a screen lock on this phone first (Settings, Security). UniDrive only shows a saved passphrase after you unlock.")
     }
-    androidx.compose.foundation.Canvas(modifier) {
-        val m = matrix ?: return@Canvas
-        val cell = size.minDimension / m.width
-        for (y in 0 until m.height) for (x in 0 until m.width) if (m.get(x, y)) {
-            drawRect(Color(0xFF0E1525), androidx.compose.ui.geometry.Offset(x * cell, y * cell), androidx.compose.ui.geometry.Size(cell + 0.5f, cell + 0.5f))
-        }
-    }
+    val prompt = androidx.biometric.BiometricPrompt(
+        activity, androidx.core.content.ContextCompat.getMainExecutor(activity),
+        object : androidx.biometric.BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: androidx.biometric.BiometricPrompt.AuthenticationResult) = onOk()
+        },
+    )
+    prompt.authenticate(
+        androidx.biometric.BiometricPrompt.PromptInfo.Builder().setTitle(title)
+            .setSubtitle("Confirm it's you").setAllowedAuthenticators(allowed).build(),
+    )
 }

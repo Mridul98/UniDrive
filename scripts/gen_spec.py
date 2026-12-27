@@ -24,16 +24,14 @@ import unicodedata
 from pathlib import Path
 
 from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
-from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from unidrive import crypto, devicepair, keyslot, manifest, secrets  # noqa: E402
+from unidrive import crypto, keyslot, manifest, secrets  # noqa: E402
 
 OUT = ROOT / "spec" / "vectors"
 SEGMENT = crypto.SEGMENT
@@ -201,43 +199,12 @@ def manifest_vectors() -> dict:
             "plaintext_json": plain.decode("utf-8"), "ciphertext": hx(blob)}
 
 
-def device_pairing_vectors() -> dict:
-    new_priv = X25519PrivateKey.from_private_bytes(bytes(range(1, 33)))
-    eph_priv = X25519PrivateKey.from_private_bytes(bytes(range(33, 65)))
-
-    def pub(k: X25519PrivateKey) -> bytes:
-        return k.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
-
-    rid = "0123456789abcdef0123456789abcdef"
-    code = "UD1-" + secrets._group(MASTER)
-    nonce = bytes(range(50, 62))
-    shared = eph_priv.exchange(X25519PublicKey.from_public_bytes(pub(new_priv)))
-    assert shared == new_priv.exchange(X25519PublicKey.from_public_bytes(pub(eph_priv)))
-    key = devicepair._derive(shared, rid)
-    assert key == hkdf(shared, None, b"unidrive device pairing v1" + rid.encode())
-    sealed = AESGCM(key).encrypt(nonce, code.encode("utf-8"), rid.encode("ascii"))
-    return {"description": "Device pairing response. Key = HKDF-SHA256(X25519 shared secret, "
-                           "no salt, 'unidrive device pairing v1' + request id); AES-256-GCM "
-                           "with the request id as associated data; the plaintext is a "
-                           "pairing code. 'verification_code' is shown on both screens.",
-            "request_id": rid, "new_computer_private": hx(bytes(range(1, 33))),
-            "new_computer_public": hx(pub(new_priv)),
-            "approver_ephemeral_private": hx(bytes(range(33, 65))),
-            "approver_ephemeral_public": hx(pub(eph_priv)),
-            "shared_secret": hx(shared), "derived_key": hx(key), "nonce": hx(nonce),
-            "plaintext_code": code, "ciphertext": hx(sealed),
-            "verification_code": devicepair.verification_code(pub(new_priv)),
-            "verification_rule": "base32(sha256(b'unidrive pairing code v1' + public)[:5]) "
-                                 "shown as XXXX-XXXX"}
-
-
 FILES = {
     "piece.json": piece_vectors,
     "text.json": text_vectors,
     "keyslot.json": keyslot_vectors,
     "codes.json": code_vectors,
     "manifest.json": manifest_vectors,
-    "device_pairing.json": device_pairing_vectors,
 }
 
 
