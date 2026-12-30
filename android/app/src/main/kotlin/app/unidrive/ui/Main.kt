@@ -497,7 +497,7 @@ private fun OpensWith(model: AppModel) {
                     if (model.accountWork != null) WorkingMark(28.dp) else SmallButton({ model.addAccount() }) { Text("Sign in & fix") }
                 }
             }
-            Text(
+            if (needs > 0) Text(
                 "Fix copies the pool's passphrase lock to that account. It doesn't need your passphrase and doesn't touch your files.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
