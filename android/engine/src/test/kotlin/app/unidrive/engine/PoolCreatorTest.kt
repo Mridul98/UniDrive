@@ -46,6 +46,21 @@ class PoolCreatorTest {
         assertTrue(other.objects.isEmpty())
     }
 
+    @Test fun `coverage shows which accounts can open the pool, and fix reports each one`() {
+        val first = MemoryBackend("first")
+        val added = MemoryBackend("added")
+        val full = MemoryBackend("full")
+        val made = create(first)
+        val accounts = listOf(PoolAccount("P1", "me@x.com", first), PoolAccount("P2", "two@x.com", added), PoolAccount("P3", "three@x.com", full))
+        assertEquals(mapOf("P1" to KeySlot.Coverage.OK, "P2" to KeySlot.Coverage.MISSING, "P3" to KeySlot.Coverage.MISSING), KeySlot.coverage(made.master, accounts))
+        full.failWith = InsufficientSpaceException("Drive is full")   // Google refuses even a tiny file
+        val fixed = KeySlot.fix(made.master, accounts)
+        assertEquals(KeySlot.Coverage.OK, fixed["P2"])
+        assertEquals(KeySlot.Coverage.FULL, fixed["P3"])
+        full.failWith = AuthExpiredException()
+        assertEquals(KeySlot.Coverage.SIGNIN, KeySlot.coverage(made.master, accounts)["P3"])
+    }
+
     @Test fun `what is stored is the manifest and one passphrase slot, never the key`() {
         val b = MemoryBackend()
         val made = create(b)

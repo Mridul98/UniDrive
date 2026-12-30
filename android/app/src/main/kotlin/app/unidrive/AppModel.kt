@@ -137,6 +137,7 @@ class AppModel(private val app: Application) {
 
     private fun reconnect(entry: SavedPool) {
         val saved = entry.saved
+        coverage = null   // another pool: its own accounts
         stage = Stage.Working("Opening ${entry.alias}…")
         try {
             keepAlive("Opening your pool…") {
@@ -713,6 +714,30 @@ class AppModel(private val app: Application) {
     var accountWork by mutableStateOf<String?>(null)
         private set
 
+    /** Which connected accounts can open this pool on a new device (by account id); null = not checked. */
+    var coverage by mutableStateOf<Map<String, KeySlot.Coverage>?>(null)
+        private set
+    var coverageWork by mutableStateOf(false)
+        private set
+
+    /** Copies the pool's passphrase lock to every connected account that lacks it. */
+    fun fixCoverage() {
+        val p = pool ?: return
+        if (coverageWork) return
+        coverageWork = true
+        message = null
+        scope.launch {
+            try {
+                val states = KeySlot.fix(p.master, p.accounts)
+                coverage = states
+                if (states.values.any { it == KeySlot.Coverage.FULL }) message = "A Google Drive in this pool is full, so the passphrase lock couldn't be copied there. Free some space on it, then try again."
+                else if (states.values.any { it != KeySlot.Coverage.OK }) message = "Some accounts couldn't be fixed. Check your connection and try again."
+            } finally {
+                coverageWork = false
+            }
+        }
+    }
+
     fun setPaused(id: String, pause: Boolean) {
         paused = if (pause) paused + id else paused - id
         folderPrefs.edit().putStringSet(prefKey("paused", poolId), paused).apply()
@@ -743,7 +768,7 @@ class AppModel(private val app: Application) {
         val result = ManifestSync.reconcile(p.master, writable, r.manifests, device(), changes)
         pool = p.copy(devices = deviceList(result))
         // An account added later gets the passphrase slot too, so it can open the pool elsewhere.
-        runCatching { KeySlot.replicate(p.master, writable) }
+        runCatching { coverage = KeySlot.fix(p.master, writable) }
         return result
     }
 
@@ -773,6 +798,7 @@ class AppModel(private val app: Application) {
                     editor = PoolEditor(p.master, accounts, paused = { paused })
                     accountWork = "Reading your files…"
                     read(pool!!)
+                    runCatching { coverage = KeySlot.fix(p.master, accounts) }
                 }
             } catch (e: CancelledException) {
                 message = "Sign-in was cancelled."

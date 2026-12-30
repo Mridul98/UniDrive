@@ -168,6 +168,11 @@ def test_passphrase_endpoints(client):
                       headers=H)
     assert bad.status_code == 400 and "didn't work" in bad.json()["error"]
     assert client.get("/api/pool/state", headers=H).json()["passphrase_set"] is True
+    assert client.get("/api/passphrase/coverage").status_code == 403
+    cov = client.get("/api/passphrase/coverage", headers=H).json()["accounts"]
+    assert [a["state"] for a in cov] == ["ok", "ok"]
+    assert client.post("/api/passphrase/fix").status_code == 403
+    assert [a["state"] for a in client.post("/api/passphrase/fix", headers=H).json()["accounts"]] == ["ok", "ok"]
 
 
 def test_upload_progress_reaches_total(client):

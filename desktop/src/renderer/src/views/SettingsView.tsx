@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { pollJob, type Coverage } from '../api'
 import { useStore } from '../store'
 import { Icon, Logo, Modal } from '../ui'
 import { StrengthMeter, strength } from './Onboard'
@@ -172,6 +173,91 @@ function ComputersList(): ReactNode {
         </div>
       ))}
       <p className="pop-note">Computers appear here after their first sync.</p>
+    </div>
+  )
+}
+
+const COVERAGE_TEXT: Record<Coverage['state'], string> = {
+  ok: 'Can open this pool',
+  missing: 'Can\u2019t open it yet: the passphrase lock hasn\u2019t been copied here',
+  signin: 'Its Google sign-in has expired, so it can\u2019t be checked or fixed',
+  full: 'Its Google Drive is full, so the lock can\u2019t be copied. Free some space, then fix',
+  error: 'Couldn\u2019t check this account. Try again in a moment'
+}
+
+/**
+ * Each account in the pool, and whether signing in with it (plus the passphrase) opens the
+ * pool on a new device. Fix copies the stored lock as it is: no passphrase, files untouched.
+ */
+function OpensWith(): ReactNode {
+  const { api, toast } = useStore()
+  const [list, setList] = useState<Coverage[] | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+
+  const load = useCallback(async () => {
+    if (!api) return
+    try {
+      setList((await api.passphraseCoverage()).accounts)
+    } catch {
+      setList([])
+    }
+  }, [api])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  const fix = async (row: Coverage): Promise<void> => {
+    if (!api || busy) return
+    setBusy(row.id)
+    try {
+      if (row.state === 'signin') {
+        const job = await api.connectGoogle(row.id)
+        const done = await pollJob(api, job.id)
+        if (done.status !== 'done') {
+          toast(done.message || 'Sign-in didn\u2019t finish.', true)
+          return
+        }
+      }
+      const r = await api.fixPassphraseCoverage()
+      setList(r.accounts)
+      const still = r.accounts.find((a) => a.id === row.id)
+      if (still?.state === 'ok') toast(`${row.label} can now open this pool.`)
+      else if (still) toast(COVERAGE_TEXT[still.state], true)
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Could not fix it.', true)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const missing = list?.filter((a) => a.state !== 'ok').length ?? 0
+  return (
+    <div className="computers">
+      <h4>Google accounts that can open this pool</h4>
+      {list === null && <p className="pop-note">Checking…</p>}
+      {list?.map((a) => (
+        <div className="computer-row" key={a.id}>
+          <Icon name={a.state === 'ok' ? 'check' : 'warning'} size={20} />
+          <div className="computer-main">
+            <b>{a.label}</b>{' '}
+            <span className={`chip ${a.state === 'ok' ? 'ok' : 'warn'}`}>{a.state === 'ok' ? 'Ready' : 'Needs a fix'}</span>
+            <div className="setting-detail">{COVERAGE_TEXT[a.state]}</div>
+          </div>
+          {a.state !== 'ok' && (
+            <button className="btn sm" disabled={!!busy} onClick={() => void fix(a)}>
+              {busy === a.id ? 'Fixing…' : a.state === 'signin' ? 'Sign in & fix' : 'Fix'}
+            </button>
+          )}
+        </div>
+      ))}
+      {list && list.length > 0 && (
+        <p className="pop-note">
+          {missing === 0
+            ? 'Sign in with any of these on a new computer or phone, then type the passphrase.'
+            : 'Fix copies the pool\u2019s passphrase lock to that account. It doesn\u2019t need your passphrase and doesn\u2019t touch your files.'}
+        </p>
+      )}
     </div>
   )
 }
@@ -357,6 +443,7 @@ export function SettingsView(): ReactNode {
               }}
             />
           </label>
+          <OpensWith />
           <ComputersList />
           <div className="setting-row">
             <span>
