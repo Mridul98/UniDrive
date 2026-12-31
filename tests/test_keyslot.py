@@ -217,3 +217,44 @@ def test_needs_a_connected_account(tmp_path, keychain):
     d = UnifiedDrive(Settings(home=tmp_path / "x", reserve_bytes=0, max_upload_bytes=1))
     with pytest.raises(UniDriveError):
         d.set_passphrase(GOOD)
+
+
+def test_coverage_shows_each_account_and_fix_copies_the_missing_slot(tmp_path, keychain):
+    from unidrive.errors import UniDriveError
+    keychain(Fernet.generate_key().decode())
+    d = UnifiedDrive(Settings(home=tmp_path / "C", reserve_bytes=0, max_upload_bytes=10 ** 7))
+    d.accounts.add_local("one", 100 * KB)
+    with pytest.raises(UniDriveError, match="no passphrase yet"):
+        d.fix_passphrase_coverage()                       # nothing to copy yet
+    d.set_passphrase(GOOD)
+    d.accounts.add_local("two", 100 * KB)                 # added later: no slot there
+    states = {a["label"]: a["state"] for a in d.passphrase_coverage()}
+    assert states == {"one": "ok", "two": "missing"}
+    fixed = {a["label"]: a["state"] for a in d.fix_passphrase_coverage()}
+    assert fixed == {"one": "ok", "two": "ok"}
+    two = d.accounts.get("two")
+    slots = list(d.accounts.backend(two.id).list_objects({"ud_kind": "keyslot"}))
+    assert len(slots) == 1                                # one exact copy, opens with the passphrase
+    out = io.BytesIO()
+    d.accounts.backend(two.id).download(slots[0].remote_id, out)
+    assert keyslot.open_slot(out.getvalue(), GOOD) == secrets.export_key()
+    assert len(d.fix_passphrase_coverage()) == 2          # running it again changes nothing
+    assert len(list(d.accounts.backend(two.id).list_objects({"ud_kind": "keyslot"}))) == 1
+
+
+def test_coverage_reports_an_expired_sign_in(tmp_path, keychain, monkeypatch):
+    from unidrive.errors import AuthExpired
+    keychain(Fernet.generate_key().decode())
+    d = UnifiedDrive(Settings(home=tmp_path / "D", reserve_bytes=0, max_upload_bytes=10 ** 7))
+    d.accounts.add_local("one", 100 * KB)
+    d.set_passphrase(GOOD)
+    d.accounts.add_local("two", 100 * KB)
+    two = d.accounts.get("two")
+    real = d.accounts.backend
+
+    def backend(aid):
+        if aid == two.id:
+            raise AuthExpired("expired")
+        return real(aid)
+    monkeypatch.setattr(d.accounts, "backend", backend)
+    assert {a["label"]: a["state"] for a in d.fix_passphrase_coverage()} == {"one": "ok", "two": "signin"}

@@ -27,7 +27,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
 from . import manifest, secrets
-from .errors import ConfigError, UniDriveError
+from .errors import AuthExpired, ConfigError, InsufficientSpace, UniDriveError
 
 log = logging.getLogger("unidrive")
 
@@ -203,22 +203,81 @@ def remove(drive) -> int:
     return removed
 
 
-def replicate(drive) -> None:
-    """Keep a copy of this key's slot on every connected drive (e.g. one added later)."""
+def _why(exc: BaseException) -> str:
+    """Why an account couldn't be checked or written: "signin", "full" or "error"."""
+    if isinstance(exc, AuthExpired) or type(exc).__name__ == "RefreshError":
+        return "signin"
+    if isinstance(exc, InsufficientSpace) or "storageQuotaExceeded" in str(exc):
+        return "full"
+    return "error"
+
+
+def coverage(drive) -> list[dict]:
+    """Which accounts can open this pool on a new device: each one needs a copy of this key's
+    slot. State per account: "ok", "missing", "signin" (sign-in expired) or "error"."""
     kfp = manifest.key_fingerprint(secrets.master_key())
-    have: dict[str, object] = {}
-    for aid, obj in _slots(drive, kfp):
-        have.setdefault(aid, obj)
-    if not have or len(have) == len(drive.accounts.list()):
-        return
-    aid, obj = next(iter(have.items()))
-    raw = _download(drive, aid, obj)
-    if raw is None:
-        return
+    out = []
     for a in drive.accounts.list():
-        if a.id in have:
+        try:
+            n = sum(1 for _ in drive.accounts.backend(a.id).list_objects(
+                {"ud_kind": KIND, "ud_kfp": kfp}))
+            state = "ok" if n else "missing"
+        except Exception as exc:
+            log.warning("Key slot: could not check %s", a.label, exc_info=True)
+            state = _why(exc)
+        out.append({"id": a.id, "label": a.label, "state": state})
+    return out
+
+
+def fix(drive) -> list[dict]:
+    """Copy this key's slot to every account that lacks it, and report each account's state.
+
+    The stored slot is copied as it is: no passphrase is needed and nothing is unlocked.
+    Raises if no account has a slot yet (then a passphrase has to be set first)."""
+    kfp = manifest.key_fingerprint(secrets.master_key())
+    found = coverage(drive)
+    have = [a for a in found if a["state"] == "ok"]
+    if not have:
+        if any(a["state"] == "missing" for a in found):
+            raise UniDriveError("This pool has no passphrase yet. Set one first.")
+        return found
+    raw = None
+    for a in have:
+        try:
+            obj = next(iter(drive.accounts.backend(a["id"]).list_objects(
+                {"ud_kind": KIND, "ud_kfp": kfp})), None)
+        except Exception:
+            continue
+        raw = _download(drive, a["id"], obj) if obj is not None else None
+        if raw is not None and _is_slot_for(raw, kfp):
+            break
+        raw = None
+    if raw is None:
+        raise UniDriveError("Couldn't read the passphrase lock from your accounts. Try again.")
+    for a in found:
+        if a["state"] != "missing":
             continue
         try:
-            _put(drive, a.id, raw, kfp)
-        except Exception:
-            log.warning("Key slot: could not copy to %s", a.label, exc_info=True)
+            _put(drive, a["id"], raw, kfp)
+            a["state"] = "ok"
+        except Exception as exc:
+            log.warning("Key slot: could not copy to %s", a["label"], exc_info=True)
+            a["state"] = _why(exc)
+    return found
+
+
+def _is_slot_for(raw: bytes, kfp: str) -> bool:
+    """A well-formed slot for this very key (never copy anything else around)."""
+    try:
+        slot = json.loads(raw.decode("utf-8"))
+        return isinstance(slot, dict) and slot.get("v") == 1 and slot.get("kfp") == kfp
+    except (UnicodeError, ValueError):
+        return False
+
+
+def replicate(drive) -> None:
+    """Keep a copy of this key's slot on every connected drive (e.g. one added later)."""
+    try:
+        fix(drive)
+    except UniDriveError:
+        pass  # no passphrase yet, or nothing readable: sync carries on

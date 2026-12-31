@@ -70,34 +70,62 @@ object KeySlot {
             .toByteArray(Charsets.UTF_8)
     }
 
-    /**
-     * Keep a copy of this pool's slot on every account in it, like the desktop does on sync.
-     * Without it, an account added later holds the pool's files but not its passphrase slot,
-     * so a new device signing in with that account can't open the pool. Copies the stored
-     * slot as it is (no passphrase needed). Returns how many accounts got a copy.
-     */
-    fun replicate(master: ByteArray, accounts: List<PoolAccount>): Int {
+    /** Can an account open this pool on a new device? Same states as the desktop. */
+    enum class Coverage { OK, MISSING, SIGNIN, FULL, ERROR }
+
+    private fun why(e: Exception): Coverage = when {
+        e is AuthExpiredException -> Coverage.SIGNIN
+        e is InsufficientSpaceException -> Coverage.FULL
+        e is DriveException && e.message.orEmpty().contains("storageQuotaExceeded") -> Coverage.FULL
+        else -> Coverage.ERROR
+    }
+
+    private fun only(kfp: String) = mapOf("ud_kind" to "keyslot", "ud_kfp" to kfp)
+
+    /** For each account (by id): does it hold a copy of this pool's slot? */
+    fun coverage(master: ByteArray, accounts: List<PoolAccount>): Map<String, Coverage> {
         val kfp = Codes.fingerprint(master)
-        val only = mapOf("ud_kind" to "keyslot", "ud_kfp" to kfp)
-        val have = mutableMapOf<String, RemoteObject>()
-        val missing = mutableListOf<PoolAccount>()
-        for (a in accounts) {
-            val found = try { a.backend.listObjects(only).firstOrNull() } catch (e: Exception) { continue }
-            if (found != null) have[a.id] = found else missing += a
+        return accounts.associate { a ->
+            a.id to try {
+                if (a.backend.listObjects(only(kfp)).any()) Coverage.OK else Coverage.MISSING
+            } catch (e: Exception) { why(e) }
         }
-        if (missing.isEmpty()) return 0
-        val (fromId, obj) = have.entries.firstOrNull()?.toPair() ?: return 0
-        if (obj.size > MAX_BYTES) return 0
-        val raw = try {
-            ByteArrayOutputStream().also { out -> accounts.first { it.id == fromId }.backend.download(obj.remoteId, out) }.toByteArray()
-        } catch (e: Exception) { return 0 }
-        // Only copy a well-formed slot for this very key.
-        val inner = runCatching { Json.parseToJsonElement(String(raw, Charsets.UTF_8)).jsonObject["kfp"]?.jsonPrimitive?.content }.getOrNull()
-        if (raw.size > MAX_BYTES || inner != kfp) return 0
+    }
+
+    /**
+     * Copy this pool's slot to every account that lacks it, like the desktop does on sync.
+     * Without it, an account added later holds the pool's files but not its passphrase slot,
+     * so a new device signing in with that account can't open the pool. The stored slot is
+     * copied as it is (no passphrase needed, nothing is unlocked). Returns each account's state.
+     */
+    fun fix(master: ByteArray, accounts: List<PoolAccount>, onCopied: () -> Unit = {}): Map<String, Coverage> {
+        val kfp = Codes.fingerprint(master)
+        val states = coverage(master, accounts).toMutableMap()
+        var raw: ByteArray? = null
+        for (a in accounts.filter { states[it.id] == Coverage.OK }) {
+            raw = try {
+                val obj = a.backend.listObjects(only(kfp)).firstOrNull() ?: continue
+                if (obj.size > MAX_BYTES) continue
+                ByteArrayOutputStream().also { a.backend.download(obj.remoteId, it) }.toByteArray()
+            } catch (e: Exception) { null }
+            // Only copy a well-formed slot for this very key.
+            val inner = raw?.let { r -> runCatching { Json.parseToJsonElement(String(r, Charsets.UTF_8)).jsonObject["kfp"]?.jsonPrimitive?.content }.getOrNull() }
+            if (raw != null && raw.size <= MAX_BYTES && inner == kfp) break
+            raw = null
+        }
+        val slot = raw ?: return states
+        for (a in accounts.filter { states[it.id] == Coverage.MISSING }) {
+            states[a.id] = try {
+                a.backend.upload(ArraySource(slot), only(kfp), ""); onCopied(); Coverage.OK
+            } catch (e: Exception) { why(e) }
+        }
+        return states
+    }
+
+    /** [fix], counting how many accounts got a copy. Used on every sync. */
+    fun replicate(master: ByteArray, accounts: List<PoolAccount>): Int {
         var copied = 0
-        for (a in missing) {
-            if (runCatching { a.backend.upload(ArraySource(raw), only, "") }.isSuccess) copied++
-        }
+        fix(master, accounts) { copied++ }
         return copied
     }
 }

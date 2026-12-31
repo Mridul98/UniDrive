@@ -61,6 +61,7 @@ import app.unidrive.AppModel
 import app.unidrive.R
 import app.unidrive.Stage
 import app.unidrive.TransferState
+import app.unidrive.engine.KeySlot
 
 @Composable
 fun UniDriveRoot(model: AppModel) {
@@ -370,6 +371,7 @@ private fun SettingsScreen(model: AppModel) {
                         leading = { RowIcon(R.drawable.ic_key) },
                     ) { if (model.passphraseWork == null) SmallButton({ savingPhrase = true }) { Text("Save") } else WorkingMark(28.dp) }
                 }
+                OpensWith(model)
                 ListRow(
                     "Switch pool", subtitle = "${model.pools.pools.size} on this phone · add another",
                     leading = { RowIcon(R.drawable.ic_people) }, onClick = { switching = true },
@@ -449,6 +451,58 @@ private fun SettingsScreen(model: AppModel) {
         confirmButton = { Button({ confirmRemove = false; model.forgetPool(current.id) }, danger = true) { Text("Remove") } },
         dismissButton = { TextButton({ confirmRemove = false }) { Text("Cancel") } },
     )
+}
+
+/**
+ * Each Google account in the pool, and whether signing in with it (plus the passphrase) opens
+ * the pool on a new device. Fix copies the stored lock as it is: no passphrase, files untouched.
+ */
+@Composable
+private fun OpensWith(model: AppModel) {
+    val p = model.pool ?: return
+    val states = model.coverage
+    var open by rememberSaveable { mutableStateOf(false) }
+    val needs = p.accounts.count { states?.get(it.id) != null && states[it.id] != KeySlot.Coverage.OK } + p.failures.size
+    val subtitle = when {
+        model.coverageWork -> "Fixing…"
+        states == null -> "Checks on the next refresh"
+        needs == 0 -> "All ${p.accounts.size} can open it on a new device"
+        else -> "$needs need a fix"
+    }
+    ListRow(
+        "Accounts that can open this pool", subtitle = subtitle,
+        leading = { RowIcon(if (needs == 0) R.drawable.ic_shield else R.drawable.ic_warn, if (needs == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error) },
+        onClick = { open = !open }, onClickLabel = if (open) "Hide accounts" else "Show accounts",
+    ) { Ic(R.drawable.ic_chevron, size = 18.dp, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+    AnimatedVisibility(open) {
+        Column(Modifier.padding(start = 46.dp, bottom = 6.dp)) {
+            p.accounts.forEach { a ->
+                val s = states?.get(a.id)
+                val (text, canFix) = when (s) {
+                    KeySlot.Coverage.OK -> "Can open this pool" to false
+                    KeySlot.Coverage.MISSING -> "Can't open it yet: the passphrase lock hasn't been copied here" to true
+                    KeySlot.Coverage.FULL -> "Its Google Drive is full. Free some space, then fix" to true
+                    KeySlot.Coverage.SIGNIN -> "Its Google sign-in has expired" to false
+                    KeySlot.Coverage.ERROR -> "Couldn't check it. Try again" to true
+                    null -> "Not checked yet" to false
+                }
+                ListRow(a.label, subtitle = text, leading = { RowIcon(if (s == KeySlot.Coverage.OK) R.drawable.ic_check else R.drawable.ic_warn) }) {
+                    if (canFix) {
+                        if (model.coverageWork) WorkingMark(28.dp) else SmallButton({ model.fixCoverage() }) { Text("Fix") }
+                    }
+                }
+            }
+            p.failures.forEach { (label, _) ->
+                ListRow(label, subtitle = "Its Google sign-in has expired. Sign in to it again to fix", leading = { RowIcon(R.drawable.ic_warn) }) {
+                    if (model.accountWork != null) WorkingMark(28.dp) else SmallButton({ model.addAccount() }) { Text("Sign in & fix") }
+                }
+            }
+            if (needs > 0) Text(
+                "Fix copies the pool's passphrase lock to that account. It doesn't need your passphrase and doesn't touch your files.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
 }
 
 /** Asks for the open pool's passphrase and keeps it once the drives confirm it opens this pool. */

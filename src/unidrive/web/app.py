@@ -676,6 +676,15 @@ def create_app(drive: UnifiedDrive, token: str | None = None,
         def passphrase_status():
             return drive.passphrase_status()
 
+        @app.get("/api/passphrase/coverage", dependencies=api)
+        def passphrase_coverage():
+            # Which accounts can open this pool on a new device (each needs the slot).
+            return {"accounts": drive.passphrase_coverage()}
+
+        @app.post("/api/passphrase/fix", dependencies=api)
+        def passphrase_fix():
+            return {"accounts": drive.fix_passphrase_coverage()}
+
         @app.post("/api/passphrase/set", dependencies=api)
         def passphrase_set(body: PassphraseBody):
             return {"ok": True, "written": drive.set_passphrase(body.passphrase)}

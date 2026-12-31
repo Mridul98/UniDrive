@@ -1067,6 +1067,12 @@ class UnifiedDrive:
         return {"accounts": accounts, "passphrase_set": s["set"], "slots_found": s["found"],
                 "has_files": files}
 
+    def passphrase_coverage(self) -> list[dict]:
+        return keyslot.coverage(self)
+
+    def fix_passphrase_coverage(self) -> list[dict]:
+        return keyslot.fix(self)
+
     def set_passphrase(self, passphrase: str) -> int:
         return keyslot.set_passphrase(self, passphrase)
 

@@ -123,6 +123,16 @@ export class Api {
     return this.req('POST', '/api/passphrase/unlock', { passphrase })
   }
 
+  /** Which accounts can open this pool on a new device (each needs the passphrase lock). */
+  passphraseCoverage(): Promise<{ accounts: Coverage[] }> {
+    return this.req('GET', '/api/passphrase/coverage')
+  }
+
+  /** Copy the passphrase lock to every account that lacks it. */
+  fixPassphraseCoverage(): Promise<{ accounts: Coverage[] }> {
+    return this.req('POST', '/api/passphrase/fix')
+  }
+
   /** What to ask for: create a pool, unlock one, or set a missing passphrase. */
   poolState(): Promise<{ accounts: number; passphrase_set: boolean; slots_found: number; has_files: boolean }> {
     return this.req('GET', '/api/pool/state')
@@ -284,6 +294,13 @@ export class Api {
       if (timer) clearInterval(timer)
     }
   }
+}
+
+/** One account's state: can it open this pool on a new device? */
+export interface Coverage {
+  id: string
+  label: string
+  state: 'ok' | 'missing' | 'signin' | 'full' | 'error'
 }
 
 /** Start a job, then follow it to a terminal state, reporting messages on the way. */
